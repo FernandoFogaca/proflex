@@ -24,6 +24,40 @@ function calcIdade(yyyy_mm_dd) {
 
   return idade >= 0 ? idade : "";
 }
+function formatarNascimentoBR(valor) {
+  if (!valor) return "";
+
+  const partes = String(valor).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+
+  if (!partes) return String(valor);
+
+  return `${partes[3]}/${partes[2]}/${partes[1]}`;
+}
+
+function converterNascimentoISO(texto) {
+  if (!texto.trim()) return "";
+
+  const partes = texto.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+
+  if (!partes) return null;
+
+  const [, dia, mes, ano] = partes;
+  if (Number(ano) < 1) return null;
+
+  const iso = `${ano}-${mes}-${dia}`;
+  const data = new Date(`${iso}T12:00:00Z`);
+
+  if (
+    Number.isNaN(data.getTime()) ||
+    data.getUTCDate() !== Number(dia) ||
+    data.getUTCMonth() + 1 !== Number(mes) ||
+    data.getUTCFullYear() !== Number(ano)
+  ) {
+    return null;
+  }
+
+  return iso;
+}
 
 // =====================================================
 // LISTAS CLÍNICAS
@@ -664,21 +698,19 @@ function SectionHeader({ number, title, subtitle }) {
 // COMPONENTE PRINCIPAL
 // =====================================================
 
-
 const TextoLongo = ({ titulo, valor, alterar, placeholder = "" }) => (
-    <div className="col-12">
-      <label className="form-label">{titulo}</label>
+  <div className="col-12">
+    <label className="form-label">{titulo}</label>
 
-      <textarea
-        className="form-control"
-        rows={4}
-        value={valor}
-        onChange={(e) => alterar(e.target.value)}
-        placeholder={placeholder}
-      />
-    </div>
-  );
-
+    <textarea
+      className="form-control"
+      rows={4}
+      value={valor}
+      onChange={(e) => alterar(e.target.value)}
+      placeholder={placeholder}
+    />
+  </div>
+);
 
 export default function NovoAgendamento() {
   const [etapa, setEtapa] = useState(1);
@@ -908,6 +940,7 @@ export default function NovoAgendamento() {
   // =====================================================
 
   const [nascimento, setNascimento] = useState("");
+  const [nascimentoTexto, setNascimentoTexto] = useState("");
   const [peso, setPeso] = useState("");
   const [altura, setAltura] = useState("");
   const [genero, setGenero] = useState("");
@@ -975,8 +1008,10 @@ export default function NovoAgendamento() {
       setEmail(clienteExistente.email || "");
       setSemEmail(!clienteExistente.email);
       setEndereco(clienteExistente.endereco || "");
+      const nascimentoSalvo = clienteExistente.nascimento || "";
 
-      setNascimento(clienteExistente.nascimento || "");
+      setNascimento(nascimentoSalvo);
+      setNascimentoTexto(formatarNascimentoBR(nascimentoSalvo));
 
       setPeso(clienteExistente.peso || "");
       setAltura(clienteExistente.altura || "");
@@ -1010,11 +1045,11 @@ export default function NovoAgendamento() {
 
       const avaliacaoSalva = clienteExistente.avaliacaoInicial || {};
 
-setQueixaAtual(avaliacaoSalva.queixa || "");
-setAvaliacaoAtual(avaliacaoSalva.avaliacao || "");
-setProcedimentosAtual(avaliacaoSalva.procedimentos || "");
-setEvolucaoAtual(avaliacaoSalva.evolucao || "");
-setCondutaAtual(avaliacaoSalva.conduta || "");
+      setQueixaAtual(avaliacaoSalva.queixa || "");
+      setAvaliacaoAtual(avaliacaoSalva.avaliacao || "");
+      setProcedimentosAtual(avaliacaoSalva.procedimentos || "");
+      setEvolucaoAtual(avaliacaoSalva.evolucao || "");
+      setCondutaAtual(avaliacaoSalva.conduta || "");
 
       if (clienteExistente.areas) {
         setAreas((prev) => {
@@ -1111,21 +1146,21 @@ setCondutaAtual(avaliacaoSalva.conduta || "");
     setSel(marcar ? consultas.map((consulta) => consulta.id) : []);
   };
 
-const novaConsulta = () => {
-  if (!clienteExistente) {
-    alert("Salve o paciente antes de registrar uma consulta.");
-    return;
-  }
+  const novaConsulta = () => {
+    if (!clienteExistente) {
+      alert("Salve o paciente antes de registrar uma consulta.");
+      return;
+    }
 
-  if (!clienteExistente.avaliacaoInicialConcluida) {
-    alert(
-      "Conclua a avaliação inicial antes de registrar uma nova consulta."
-    );
-    return;
-  }
+    if (!clienteExistente.avaliacaoInicialConcluida) {
+      alert(
+        "Conclua a avaliação inicial antes de registrar uma nova consulta.",
+      );
+      return;
+    }
 
-  navigate(`/consulta?clienteId=${clienteExistente.id}`);
-};
+    navigate(`/consulta?clienteId=${clienteExistente.id}`);
+  };
 
   const setTextoConsulta = (cid, texto) => {
     if (!clienteExistente) return;
@@ -1148,24 +1183,24 @@ const novaConsulta = () => {
     gerarRelatorioPDF(clienteExistente, selecionadas);
   };
 
- const excluirSelecionadas = async () => {
-  if (!clienteExistente || excluindoConsultas || sel.length === 0) return;
+  const excluirSelecionadas = async () => {
+    if (!clienteExistente || excluindoConsultas || sel.length === 0) return;
 
-  setExcluindoConsultas(true);
+    setExcluindoConsultas(true);
 
-  try {
-    const excluiu = await deleteConsultas(clienteExistente.id, sel);
+    try {
+      const excluiu = await deleteConsultas(clienteExistente.id, sel);
 
-    if (excluiu === false) return;
+      if (excluiu === false) return;
 
-    setSel([]);
-  } catch (erro) {
-    console.error("Erro ao excluir consultas:", erro);
-    alert("Não foi possível excluir as consultas. Tente novamente.");
-  } finally {
-    setExcluindoConsultas(false);
-  }
-};
+      setSel([]);
+    } catch (erro) {
+      console.error("Erro ao excluir consultas:", erro);
+      alert("Não foi possível excluir as consultas. Tente novamente.");
+    } finally {
+      setExcluindoConsultas(false);
+    }
+  };
 
   const idade = calcIdade(nascimento);
 
@@ -1175,6 +1210,14 @@ const novaConsulta = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
+const nascimentoISO = converterNascimentoISO(nascimentoTexto);
+
+if (tipo === "completo" && nascimentoISO === null) {
+  alert("Informe uma data de nascimento válida (DD/MM/AAAA).");
+  irEtapa(2);
+  return;
+}
 
     const avaliacaoAnterior = clienteExistente?.avaliacaoInicial || null;
     if (!validarHorario()) return;
@@ -1215,7 +1258,7 @@ const novaConsulta = () => {
     const extras =
       tipo === "completo"
         ? {
-            nascimento,
+            nascimento: nascimentoISO,
             peso,
             altura,
             genero,
@@ -1240,47 +1283,47 @@ const novaConsulta = () => {
     let cliente = clienteExistente;
 
     const avaliacaoPreenchida =
-  tipo === "completo" &&
-  Boolean(queixaAtual.trim()) &&
-  Boolean(avaliacaoAtual.trim());
+      tipo === "completo" &&
+      Boolean(queixaAtual.trim()) &&
+      Boolean(avaliacaoAtual.trim());
 
     const avaliacaoAlterada =
-  avaliacaoAnterior &&
-  JSON.stringify(avaliacaoAnterior) !==
-    JSON.stringify(extras.avaliacaoInicial);
+      avaliacaoAnterior &&
+      JSON.stringify(avaliacaoAnterior) !==
+        JSON.stringify(extras.avaliacaoInicial);
 
-const historicoAvaliacao = avaliacaoAlterada
-  ? [
-      ...(clienteExistente?.historicoAvaliacaoInicial || []),
-      {
-        data: new Date().toISOString(),
-        avaliacaoAnterior,
-      },
-    ]
-  : clienteExistente?.historicoAvaliacaoInicial || [];
+    const historicoAvaliacao = avaliacaoAlterada
+      ? [
+          ...(clienteExistente?.historicoAvaliacaoInicial || []),
+          {
+            data: new Date().toISOString(),
+            avaliacaoAnterior,
+          },
+        ]
+      : clienteExistente?.historicoAvaliacaoInicial || [];
 
-   if (cliente) {
-  await updateClient(cliente.id, {
-    ...baseCliente,
-    ...extras,
-    ...(tipo === "completo"
-      ? { historicoAvaliacaoInicial: historicoAvaliacao }
-      : {}),
-...(avaliacaoPreenchida && !cliente.avaliacaoInicialConcluida
-      ? {
-          avaliacaoInicialConcluida: true,
-          avaliacaoInicialData: new Date().toISOString(),
-        }
-      : {}),
-  });
-} else {
+    if (cliente) {
+      await updateClient(cliente.id, {
+        ...baseCliente,
+        ...extras,
+        ...(tipo === "completo"
+          ? { historicoAvaliacaoInicial: historicoAvaliacao }
+          : {}),
+        ...(avaliacaoPreenchida && !cliente.avaliacaoInicialConcluida
+          ? {
+              avaliacaoInicialConcluida: true,
+              avaliacaoInicialData: new Date().toISOString(),
+            }
+          : {}),
+      });
+    } else {
       cliente = await addClient({
         ...baseCliente,
         ...extras,
-     avaliacaoInicialConcluida: avaliacaoPreenchida,
-avaliacaoInicialData: avaliacaoPreenchida
-  ? new Date().toISOString()
-  : null,
+        avaliacaoInicialConcluida: avaliacaoPreenchida,
+        avaliacaoInicialData: avaliacaoPreenchida
+          ? new Date().toISOString()
+          : null,
         consultas: [],
         receitas: [],
         atestados: [],
@@ -1544,8 +1587,6 @@ avaliacaoInicialData: avaliacaoPreenchida
     </div>
   );
 
-  
-
   const GrupoOpcoes = ({ titulo, opcoes, selecionadas, alterar }) => (
     <div className="col-12">
       <label className="form-label d-block">{titulo}</label>
@@ -1602,8 +1643,8 @@ avaliacaoInicialData: avaliacaoPreenchida
           <div className="pf-patient-date">
             <small>Data</small>
             <strong>
-  {data ? data.split("-").reverse().join("/") : "Não definida"}
-</strong>
+              {data ? data.split("-").reverse().join("/") : "Não definida"}
+            </strong>
           </div>
 
           <div className="pf-patient-date">
@@ -1664,7 +1705,7 @@ avaliacaoInicialData: avaliacaoPreenchida
             </div>
           </div>
 
-         <form className="pf-form" onSubmit={(e) => e.preventDefault()}>
+          <form className="pf-form" onSubmit={(e) => e.preventDefault()}>
             <div className="row g-3">
               {/* ETAPA 1 — DADOS PESSOAIS */}
 
@@ -1795,6 +1836,81 @@ avaliacaoInicialData: avaliacaoPreenchida
                     valor={nome}
                     alterar={setNome}
                   />
+                    {tipo ==="completo" && ( <>
+                     <div className="col-md-3">
+                        <label className="form-label">
+                          Nascimento (DD/MM/AAAA)
+                        </label>
+
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          className="form-control"
+                          placeholder="DD/MM/AAAA"
+                          maxLength={10}
+                          value={nascimentoTexto}
+                          onChange={(e) => {
+                            const numeros = e.target.value
+                              .replace(/\D/g, "")
+                              .slice(0, 8);
+
+                            const texto = [
+                              numeros.slice(0, 2),
+                              numeros.slice(2, 4),
+                              numeros.slice(4, 8),
+                            ]
+                              .filter(Boolean)
+                              .join("/");
+
+                            setNascimentoTexto(texto);
+
+                            const iso = converterNascimentoISO(texto);
+
+                            if (iso !== null) {
+                              setNascimento(iso);
+                            }
+                          }}
+                        />
+
+                        <small className="text-muted">
+                          Idade: {idade || "-"}
+                        </small>
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label">Peso (kg)</label>
+                        <input
+                          className="form-control"
+                          value={peso}
+                          onChange={(e) => setPeso(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label">Altura (cm)</label>
+                        <input
+                          className="form-control"
+                          value={altura}
+                          onChange={(e) => setAltura(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label">Gênero</label>
+                        <select
+                          className="form-select"
+                          value={genero}
+                          onChange={(e) => setGenero(e.target.value)}
+                        >
+                          <option value="">Selecione</option>
+                          <option value="Masculino">Masculino</option>
+                          <option value="Feminino">Feminino</option>
+                          <option value="Outro">Outro</option>
+                        </select>
+                      </div>
+                    
+                    
+                    </>)}
 
                   <div className="col-md-6">
                     <label className="form-label">Telefone</label>
@@ -1878,50 +1994,7 @@ avaliacaoInicialData: avaliacaoPreenchida
                         subtitle="Histórico e condições de saúde"
                       />
 
-                      <div className="col-md-3">
-                        <label className="form-label">Nascimento</label>
-                        <input
-                          type="date"
-                          className="form-control"
-                          value={nascimento}
-                          onChange={(e) => setNascimento(e.target.value)}
-                        />
-                        <small className="text-muted">
-                          Idade: {idade || "-"}
-                        </small>
-                      </div>
-
-                      <div className="col-md-3">
-                        <label className="form-label">Peso (kg)</label>
-                        <input
-                          className="form-control"
-                          value={peso}
-                          onChange={(e) => setPeso(e.target.value)}
-                        />
-                      </div>
-
-                      <div className="col-md-3">
-                        <label className="form-label">Altura (cm)</label>
-                        <input
-                          className="form-control"
-                          value={altura}
-                          onChange={(e) => setAltura(e.target.value)}
-                        />
-                      </div>
-
-                      <div className="col-md-3">
-                        <label className="form-label">Gênero</label>
-                        <select
-                          className="form-select"
-                          value={genero}
-                          onChange={(e) => setGenero(e.target.value)}
-                        >
-                          <option value="">Selecione</option>
-                          <option value="Masculino">Masculino</option>
-                          <option value="Feminino">Feminino</option>
-                          <option value="Outro">Outro</option>
-                        </select>
-                      </div>
+                     
 
                       <GrupoOpcoes
                         titulo="Comorbidades"
@@ -2141,9 +2214,11 @@ avaliacaoInicialData: avaliacaoPreenchida
 
                       <div>
                         <small>Data</small>
-                   <strong>
-  {data ? data.split("-").reverse().join("/") : "Não informada"}
-</strong>
+                        <strong>
+                          {data
+                            ? data.split("-").reverse().join("/")
+                            : "Não informada"}
+                        </strong>
                       </div>
 
                       <div>
@@ -2169,7 +2244,9 @@ avaliacaoInicialData: avaliacaoPreenchida
                         <>
                           <div>
                             <small>Nascimento</small>
-                            <strong>{nascimento || "Não informado"}</strong>
+                           <strong>
+  {formatarNascimentoBR(nascimento) || "Não informado"}
+</strong>
                           </div>
 
                           <div>
@@ -2238,23 +2315,23 @@ avaliacaoInicialData: avaliacaoPreenchida
                             Excluir selecionadas
                           </button>
                           {excluindoConsultas && (
-  <div
-    className="alert alert-info d-flex align-items-center gap-2 mt-3"
-    role="status"
-    aria-live="polite"
-  >
-    <span
-      className="spinner-border spinner-border-sm"
-      aria-hidden="true"
-    />
+                            <div
+                              className="alert alert-info d-flex align-items-center gap-2 mt-3"
+                              role="status"
+                              aria-live="polite"
+                            >
+                              <span
+                                className="spinner-border spinner-border-sm"
+                                aria-hidden="true"
+                              />
 
-    <span>
-      <strong>Excluindo consultas...</strong>
-      <br />
-      Aguarde enquanto os registros são removidos.
-    </span>
-  </div>
-)}
+                              <span>
+                                <strong>Excluindo consultas...</strong>
+                                <br />
+                                Aguarde enquanto os registros são removidos.
+                              </span>
+                            </div>
+                          )}
 
                           <button
                             type="button"
@@ -2454,11 +2531,11 @@ avaliacaoInicialData: avaliacaoPreenchida
                   Continuar →
                 </button>
               ) : (
-               <button
-  type="button"
-  className="btn pf-next"
-  onClick={handleSubmit}
->
+                <button
+                  type="button"
+                  className="btn pf-next"
+                  onClick={handleSubmit}
+                >
                   💾{" "}
                   {clienteExistente ? "Salvar alterações" : "Salvar cadastro"}
                 </button>

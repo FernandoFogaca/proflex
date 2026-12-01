@@ -18,7 +18,7 @@ import Consulta from "./pages/Consulta";
 import AdminPremium from "./pages/AdminPremium.jsx";
 import { AppProvider } from "./context/AppContext.jsx";
 import ProtectedRoute from "./authentication/ProtectedRoute";
-
+import ProximaConsultaAviso from "./components/ProximaConsultaAviso.jsx";
 function ProtectedPage({ children }) {
   return (
     <ProtectedRoute>
@@ -41,7 +41,7 @@ export default function App() {
   return (
     <AppProvider>
       <Header />
-
+ <ProximaConsultaAviso />
       <Routes>
         {/* PUBLIC PAGES */}
 
