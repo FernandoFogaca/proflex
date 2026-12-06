@@ -1442,7 +1442,12 @@ if (tipo === "completo" && nascimentoISO === null) {
       });
     }
 
-    alert("✅ Cadastro salvo!");
+    alert(
+      examesPendentes.length > 0
+        ? `✅ Cadastro salvo.
+ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO enviado(s). Acrescente-os depois em Prontuário > Documentos.`
+        : "✅ Cadastro salvo!"
+    );
 
     if (editandoPeloProntuario) {
       navigate(`/prontuario?clienteId=${cliente.id}`);

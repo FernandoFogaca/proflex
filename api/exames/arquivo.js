@@ -163,6 +163,28 @@ export default async function handler(req, res) {
 
     configurarCloudinary();
 
+    if (acao === "listar") {
+      const snapshot = await colecao.where("estado", "==", "pronto").limit(100).get();
+      const exames = snapshot.docs.map((registro) => {
+        const dados = registro.data();
+        return {
+          id: registro.id,
+          pacienteId: dados.pacienteId,
+          tipoExame: dados.tipoExame,
+          dataExame: dados.dataExame,
+          origem: dados.origem || "",
+          observacoes: dados.observacoes || "",
+          consultaId: dados.consultaId || "",
+          nomeArquivo: dados.nomeArquivo,
+          tipoArquivo: dados.tipoArquivo,
+          tamanhoArquivo: dados.tamanhoArquivo,
+          estado: dados.estado,
+        };
+      });
+      exames.sort((a, b) => String(b.dataExame || "").localeCompare(String(a.dataExame || "")));
+      return res.status(200).json({ exames });
+    }
+
     if (acao === "confirmar") {
       const {
         publicId,

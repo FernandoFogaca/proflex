@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useApp } from "../context/AppContext.jsx";
 import { jsPDF } from "jspdf";
+import ExamesPacienteCloud from "../components/ExamesPacienteCloud.jsx";
 
 const ICONS = {
   search: <path d="m21 21-4.3-4.3M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z" />,
@@ -1841,6 +1842,8 @@ export default function Prontuario() {
                   <p className="pfp-section-subtitle">
                     Consulte e gere documentos relacionados ao atendimento.
                   </p>
+
+                  {paciente && <ExamesPacienteCloud pacienteId={paciente.id} />}
 
                   <div className="pfp-document-grid">
                     <div className="pfp-document">
