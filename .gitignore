@@ -28,3 +28,5 @@ coverage/
 
 # Expo / React Native (se usar)
 .expo/
+.vercel
+.env*
