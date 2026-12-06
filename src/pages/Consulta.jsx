@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useApp } from "../context/AppContext.jsx";
 import { salvarExame } from "../services/exames.js";
+import AnexosAtendimento from "../components/AnexosAtendimento.jsx";
 
 function dataDeHoje() {
   const hoje = new Date();
@@ -27,16 +28,14 @@ export default function Consulta() {
   const [evolucao, setEvolucao] = useState("");
   const [conduta, setConduta] = useState("");
 
-  const [arquivo, setArquivo] = useState(null);
-  const [tipoExame, setTipoExame] = useState("");
-  const [dataExame, setDataExame] = useState(dataDeHoje);
-  const [origem, setOrigem] = useState("");
+  const [anexosClinicos, setAnexosClinicos] = useState([]);
 
   const [salvando, setSalvando] = useState(false);
   const [consultaSalva, setConsultaSalva] = useState(null);
   const [erro, setErro] = useState("");
 
-  const seletorArquivo = useRef(null);
+  const consultaCriadaRef = useRef(null);
+  const anexosEnviadosRef = useRef(new Set());
 
   const voltar = () =>
     navigate(`/prontuario?clienteId=${paciente.id}`);
@@ -85,7 +84,7 @@ export default function Consulta() {
     setErro("");
 
     try {
-      let consulta = consultaSalva;
+      let consulta = consultaCriadaRef.current || consultaSalva;
 
       if (!consulta) {
         const agora = new Date();
@@ -105,18 +104,24 @@ export default function Consulta() {
           throw new Error("Não foi possível guardar a consulta.");
         }
 
+        consultaCriadaRef.current = consulta;
         setConsultaSalva(consulta);
       }
 
-      if (arquivo) {
+      // Apenas anexos ainda não enviados. Retentar não duplica a consulta.
+      for (const item of anexosClinicos) {
+        if (anexosEnviadosRef.current.has(item.id)) continue;
         await salvarExame(paciente.id, {
-          arquivo,
-          tipoExame: tipoExame.trim() || "Exame anexado",
-          dataExame,
-          origem: origem.trim(),
+          arquivo: item.arquivo,
+          tipoExame: item.tipoExame.trim() ||
+            (item.categoria === "foto_clinica" ? "Fotografia clínica" : "Exame clínico"),
+          dataExame: item.dataExame,
+          origem: item.categoria === "foto_clinica" ? "Fotografia clínica" :
+            (item.origem.trim() || "Consulta"),
           observacoes: "",
           consultaId: consulta.id,
         });
+        anexosEnviadosRef.current.add(item.id);
       }
 
       voltar();
@@ -124,8 +129,9 @@ export default function Consulta() {
       console.error("Erro ao salvar:", error);
 
       setErro(
-        consultaSalva
-          ? "A consulta já foi salva. O exame não foi anexado. Pode tentar novamente sem duplicar a consulta."
+        consultaCriadaRef.current
+          ? `A consulta já foi guardada. Alguns anexos ainda não foram enviados: ${error.message}. ` +
+            "Pode tentar novamente sem duplicar a consulta."
           : error.message
       );
     } finally {
@@ -204,104 +210,11 @@ export default function Consulta() {
               ))}
             </fieldset>
 
-            <div className="border rounded p-3 mb-4">
-              <h3 className="h6">Exames (opcional)</h3>
-
-              <input
-                ref={seletorArquivo}
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png"
-                className="d-none"
-                onChange={(e) =>
-                  setArquivo(e.target.files?.[0] || null)
-                }
-              />
-
-              {!arquivo ? (
-                <button
-                  type="button"
-                  className="btn btn-outline-primary"
-                  disabled={salvando}
-                  onClick={() => seletorArquivo.current?.click()}
-                >
-                  + Anexar exame
-                </button>
-              ) : (
-                <>
-                  <p className="small mb-2">
-                    Arquivo: <strong>{arquivo.name}</strong>
-                  </p>
-
-                  <div className="row g-2">
-                    <div className="col-md-6">
-                      <label className="form-label">
-                        Tipo de exame
-                      </label>
-                      <input
-                        className="form-control"
-                        placeholder="Ex.: Ressonância"
-                        value={tipoExame}
-                        maxLength={100}
-                        onChange={(e) =>
-                          setTipoExame(e.target.value)
-                        }
-                        disabled={salvando}
-                      />
-                    </div>
-
-                    <div className="col-md-6">
-                      <label className="form-label">
-                        Data do exame
-                      </label>
-                      <input
-                        type="date"
-                        className="form-control"
-                        value={dataExame}
-                        onChange={(e) =>
-                          setDataExame(e.target.value)
-                        }
-                        required
-                        disabled={salvando}
-                      />
-                    </div>
-
-                    <div className="col-12">
-                      <label className="form-label">
-                        Profissional ou instituição de origem
-                      </label>
-                      <input
-                        className="form-control"
-                        placeholder="Opcional"
-                        value={origem}
-                        maxLength={150}
-                        onChange={(e) =>
-                          setOrigem(e.target.value)
-                        }
-                        disabled={salvando}
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-danger mt-3"
-                    disabled={salvando}
-                    onClick={() => {
-                      setArquivo(null);
-                      if (seletorArquivo.current) {
-                        seletorArquivo.current.value = "";
-                      }
-                    }}
-                  >
-                    Remover anexo
-                  </button>
-                </>
-              )}
-            </div>
+            <AnexosAtendimento value={anexosClinicos} onChange={setAnexosClinicos} disabled={salvando} />
 
             {consultaSalva && (
               <div className="alert alert-info">
-                Consulta salva. Falta concluir o anexo.
+                Consulta guardada. Anexos pendentes de envio.
               </div>
             )}
 

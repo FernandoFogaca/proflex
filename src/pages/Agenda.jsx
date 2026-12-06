@@ -284,21 +284,41 @@ export default function Agenda() {
     saveStorage("removedSlots", removedSlots);
   }, [removedSlots]);
 
-  const activeProfessionals = useMemo(
-    () => professionals.filter((person) => person.ativo !== false),
-    [professionals]
-  );
+  const activeProfessionals = useMemo(() => {
+    const cadastrados = professionals.filter((person) => person.ativo !== false);
+    if (tipoPerfil !== "autonomo" && tipoPerfil !== "hibrido") {
+      return cadastrados;
+    }
+    const nome = String(app.perfilUsuario?.nome || "").trim();
+    const uid = String(app.perfilUsuario?.uid || "").trim();
+    if (!nome || !uid) return tipoPerfil === "autonomo" ? [] : cadastrados;
+    const anterior = cadastrados.find((p) =>
+      String(p.uid || "") === uid ||
+      String(p.nome || "").trim().toLocaleLowerCase("pt-BR") === nome.toLocaleLowerCase("pt-BR")
+    );
+    const titular = anterior || { id: `titular_${uid}`, nome, ativo: true };
+    return tipoPerfil === "autonomo"
+      ? [titular]
+      : [titular, ...cadastrados.filter((item) => item.id !== titular.id)];
+  }, [professionals, tipoPerfil, app.perfilUsuario?.uid, app.perfilUsuario?.nome]);
 
-  const selectedProfessional = professionals.find(
+  const selectedProfessional = activeProfessionals.find(
     (person) => String(person.id) === professionalFilter
   );
 
   function professionalName(item) {
+    const titularAutonomo =
+      tipoPerfil === "autonomo" &&
+      (!item.professionalId ||
+        String(item.professionalId) === `titular_${app.perfilUsuario?.uid}`)
+        ? app.perfilUsuario?.nome
+        : "";
     return (
       item.profissionalNome ||
-      professionals.find(
+      activeProfessionals.find(
         (person) => String(person.id) === String(item.professionalId)
       )?.nome ||
+      titularAutonomo ||
       "Profissional não informado"
     );
   }
@@ -905,6 +925,40 @@ export default function Agenda() {
         .pf-primary:hover {
           color: white;
           filter: brightness(.95);
+        }
+
+        .pf-appointment-actions {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+          gap: 10px;
+          align-items: stretch;
+        }
+        .pf-appointment-actions > button {
+          position: relative !important;
+          inset: auto !important;
+          transform: none !important;
+          flex: none !important;
+          width: 100%;
+          min-width: 0;
+          max-width: 100%;
+          min-height: 42px;
+          margin: 0 !important;
+          padding: 9px 11px !important;
+          border-radius: 9px;
+          font-size: 13px !important;
+          line-height: 1.3;
+          white-space: normal;
+          display: inline-flex;
+          justify-content: center;
+          align-items: center;
+          box-sizing: border-box;
+          gap: 4px;
+        }
+        .pf-appointment-actions > button:hover,
+        .pf-appointment-actions > button:focus,
+        .pf-appointment-actions > button:active {
+          transform: none !important;
+          inset: auto !important;
         }
 
         .pf-header {
@@ -2103,7 +2157,7 @@ export default function Agenda() {
             )}
           </div>
 
-          <div className="d-flex flex-wrap gap-2">
+          <div className="pf-appointment-actions">
             {appointmentModal.clienteId && (
               <button
                 className="btn btn-outline-secondary btn-sm"
@@ -2115,6 +2169,29 @@ export default function Agenda() {
               >
                 <UserRound size={15} className="me-1" />
                 Paciente
+              </button>
+            )}
+
+            {appointmentModal.clienteId && (
+              <button
+                type="button"
+                className="btn btn-outline-primary btn-sm"
+                onClick={() => {
+                  const pacienteAgendado = app.getClient(appointmentModal.clienteId);
+                  if (!pacienteAgendado) {
+                    alert("Não foi possível encontrar o cadastro deste paciente.");
+                    return;
+                  }
+                  setAppointmentModal(null);
+                  if (pacienteAgendado.avaliacaoInicialConcluida === true) {
+                    navigate(`/consulta?clienteId=${encodeURIComponent(pacienteAgendado.id)}`);
+                  } else {
+                    navigate(`/agendar?clienteId=${encodeURIComponent(pacienteAgendado.id)}&tipo=completo&origem=prontuario`);
+                  }
+                }}
+              >
+                <Stethoscope size={15} className="me-1" />
+                Iniciar atendimento
               </button>
             )}
 
@@ -2135,14 +2212,15 @@ export default function Agenda() {
               Confirmar
             </button>
 
-            <button
-              className="btn btn-outline-info btn-sm"
-              onClick={() =>
-                updateStatus(appointmentModal, "concluido")
-              }
-            >
-              Concluir
-            </button>
+            {appointmentModal.status !== "concluido" &&
+              appointmentModal.status !== "cancelado" && (
+              <button
+                className="btn btn-outline-info btn-sm"
+                onClick={() => updateStatus(appointmentModal, "concluido")}
+              >
+                Concluir
+              </button>
+            )}
 
             <button
               className="btn btn-outline-danger btn-sm"

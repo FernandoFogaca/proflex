@@ -1834,6 +1834,17 @@ export default function Prontuario() {
                 </section>
               )}
 
+              {/* EXAMES E LAUDOS — exibidos no menu clínico "Exames" */}
+              {aba === "exames" && (
+                <section className="pfp-panel">
+                  <h2 className="pfp-section-title">Exames do paciente</h2>
+                  <p className="pfp-section-subtitle">
+                    Consulte, acrescente ou elimine exames e laudos deste paciente.
+                  </p>
+                  {paciente && <ExamesPacienteCloud pacienteId={paciente.id} />}
+                </section>
+              )}
+
               {/* DOCUMENTOS */}
               {aba === "documentos" && (
                 <section className="pfp-panel">
@@ -1842,8 +1853,6 @@ export default function Prontuario() {
                   <p className="pfp-section-subtitle">
                     Consulte e gere documentos relacionados ao atendimento.
                   </p>
-
-                  {paciente && <ExamesPacienteCloud pacienteId={paciente.id} />}
 
                   <div className="pfp-document-grid">
                     <div className="pfp-document">

@@ -204,12 +204,14 @@ function configurarProfissional(dados = {}, anterior = null) {
 export function AppProvider({ children }) {
   const [uid, setUid] = useState(null);
   const [tipoPerfil, setTipoPerfil] = useState(null);
+  const [perfilUsuario, setPerfilUsuario] = useState(null);
   const [authCarregando, setAuthCarregando] = useState(true);
 
   useEffect(() => {
     const cancelar = onAuthStateChanged(auth, async (usuario) => {
       setUid(usuario?.uid ?? null);
       setTipoPerfil(null);
+      setPerfilUsuario(null);
 
       if (usuario) {
         try {
@@ -217,8 +219,12 @@ export function AppProvider({ children }) {
           const documento = await getDoc(referencia);
 
           if (auth.currentUser?.uid === usuario.uid) {
-            setTipoPerfil(
-              documento.exists() ? documento.data().tipoPerfil : null,
+            const dadosPerfil = documento.exists() ? documento.data() : null;
+            setTipoPerfil(dadosPerfil?.tipoPerfil || null);
+            setPerfilUsuario(
+              dadosPerfil
+                ? { uid: usuario.uid, nome: dadosPerfil.nome || "" }
+                : null,
             );
           }
         } catch (erro) {
@@ -913,6 +919,7 @@ await salvarConsultasNoFirebase(
   const valor = useMemo(
     () => ({
       tipoPerfil,
+      perfilUsuario,
 
       // Pacientes
       clients,
@@ -960,6 +967,7 @@ await salvarConsultasNoFirebase(
       appointments,
       professionals,
       tipoPerfil,
+      perfilUsuario,
     ],
   );
 

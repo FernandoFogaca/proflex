@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { jsPDF } from "jspdf";
 import { useApp } from "../context/AppContext.jsx";
-import { validarArquivoExame } from "../services/exames.js";
-import CameraExame from "./CameraExame.jsx";
+import { salvarExame } from "../services/exames.js";
+import AnexosAtendimento from "./AnexosAtendimento.jsx";
 
 
 
@@ -548,6 +548,31 @@ const premiumStyles = `
   filter: brightness(1.06);
 }
 
+.pf-premium .pf-wizard-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.pf-premium .pf-wizard-actions > .btn {
+  flex: 0 1 auto;
+  min-width: 165px;
+}
+
+@media (max-width: 768px) {
+  .pf-premium .pf-wizard-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .pf-premium .pf-wizard-actions > .btn {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+}
+
 .pf-premium .pf-review h3 {
   color: var(--ink);
   font-size: 20px;
@@ -719,48 +744,63 @@ const TextoLongo = ({ titulo, valor, alterar, placeholder = "" }) => (
 
 
 
+const CampoEstavel = ({
+  titulo,
+  valor,
+  alterar,
+  tipoCampo = "text",
+  obrigatorio = false,
+  placeholder = "",
+}) => (
+  <div className="col-md-6">
+    <label className="form-label">{titulo}</label>
+
+    <input
+      className="form-control"
+      type={tipoCampo}
+      value={valor}
+      onChange={(e) => alterar(e.target.value)}
+      required={obrigatorio}
+      placeholder={placeholder}
+    />
+  </div>
+);
+
+const GrupoOpcoesEstavel = ({ titulo, opcoes, selecionadas, alterar }) => (
+  <div className="col-12">
+    <label className="form-label d-block">{titulo}</label>
+
+    <div
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        gap: 8,
+      }}
+    >
+      {opcoes.map((opcao) => (
+        <label key={opcao} className="proflex-clinical-option">
+          <input
+            type="checkbox"
+            className="form-check-input"
+            checked={selecionadas.includes(opcao)}
+            onChange={() => alterar(opcao)}
+          />
+
+          <span>{opcao}</span>
+        </label>
+      ))}
+    </div>
+  </div>
+);
+
+
 export default function NovoAgendamento() {
   const [etapa, setEtapa] = useState(1);
+  const [painelRevisao, setPainelRevisao] = useState(null);
 
 
 
-const [examesPendentes, setExamesPendentes] = useState([]);
-
-
-const [cameraExameAberta, setCameraExameAberta] = useState(false);
-
-function receberFotoExame(arquivo) {
-  try {
-    validarArquivoExame(arquivo);
-
-    setExamesPendentes((anteriores) => [
-      ...anteriores,
-      arquivo,
-    ]);
-
-    setCameraExameAberta(false);
-  } catch (erro) {
-    alert(erro.message);
-  }
-}
-
-
-function selecionarExames(event) {
-  const arquivos = Array.from(event.target.files || []);
-
-  try {
-    arquivos.forEach(validarArquivoExame);
-
-    setExamesPendentes((anteriores) => [
-      ...anteriores,
-      ...arquivos,
-    ]);
-  } catch (erro) {
-    alert(erro.message);
-  }
-
-  event.target.value = "";
-}
+  const [anexosClinicos, setAnexosClinicos] = useState([]);
 
   const [tema, setTema] = useState(() => {
     try {
@@ -801,6 +841,7 @@ function selecionarExames(event) {
   ];
 
   const irEtapa = (n) => {
+    setPainelRevisao(null);
     setEtapa(Math.max(1, Math.min(5, n)));
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -814,9 +855,12 @@ function selecionarExames(event) {
     addClient,
     updateClient,
     addAppointment,
+    updateAppointment,
     appointments,
     setAppointments,
     professionals,
+    tipoPerfil,
+    perfilUsuario,
     addConsulta,
     updateConsulta,
     deleteConsultas,
@@ -845,6 +889,16 @@ function selecionarExames(event) {
 
   const [data, setData] = useState(dataInicial);
   const [hora, setHora] = useState(horaInicial);
+  const [salvandoAgendamento, setSalvandoAgendamento] = useState(false);
+  const [horarioPersonalizado, setHorarioPersonalizado] = useState(false);
+  const [duracaoPersonalizada, setDuracaoPersonalizada] = useState(false);
+  const horariosSugeridos = useMemo(
+    () => Array.from({ length: 65 }, (_, i) => {
+      const minutos = 360 + i * 15;
+      return `${String(Math.floor(minutos / 60)).padStart(2, "0")}:${String(minutos % 60).padStart(2, "0")}`;
+    }),
+    [],
+  );
 
   const [professionalId, setProfessionalId] = useState(
     params.get("professionalId") || "",
@@ -858,19 +912,53 @@ function selecionarExames(event) {
 
   const [duracao, setDuracao] = useState(60);
 
-  const profissionaisAtivos = (professionals || []).filter(
-    (profissional) => profissional.ativo !== false,
-  );
+  const profissionaisAtivos = useMemo(() => {
+    const cadastrados = (professionals || []).filter(
+      (profissional) => profissional.ativo !== false,
+    );
 
-  const profissionalSelecionado = (professionals || []).find(
+    if (tipoPerfil !== "autonomo" && tipoPerfil !== "hibrido") {
+      return cadastrados;
+    }
+
+    const nomeTitular = String(perfilUsuario?.nome || "").trim();
+    const uidTitular = String(perfilUsuario?.uid || "").trim();
+    if (!nomeTitular || !uidTitular) {
+      return tipoPerfil === "autonomo" ? [] : cadastrados;
+    }
+
+    // Reutiliza eventual registo do titular já existente; não duplica o nome.
+    const titularCadastrado = cadastrados.find(
+      (profissional) =>
+        String(profissional.uid || "") === uidTitular ||
+        String(profissional.nome || "").trim().toLocaleLowerCase("pt-BR") ===
+          nomeTitular.toLocaleLowerCase("pt-BR"),
+    );
+    const titular = titularCadastrado || {
+      id: `titular_${uidTitular}`,
+      nome: nomeTitular,
+      duracaoConsulta: 60,
+      ativo: true,
+    };
+    return tipoPerfil === "autonomo"
+      ? [titular]
+      : [titular, ...cadastrados.filter((item) => item.id !== titular.id)];
+  }, [professionals, tipoPerfil, perfilUsuario?.uid, perfilUsuario?.nome]);
+
+  const profissionalSelecionado = profissionaisAtivos.find(
     (profissional) => String(profissional.id) === String(professionalId),
   );
 
   useEffect(() => {
-    if (!professionalId && profissionaisAtivos.length === 1) {
-      setProfessionalId(String(profissionaisAtivos[0].id));
+    if (tipoPerfil === "autonomo" && profissionaisAtivos.length === 1) {
+      const idTitular = String(profissionaisAtivos[0].id);
+      if (professionalId !== idTitular) setProfessionalId(idTitular);
+    } else if (tipoPerfil === "hibrido" && profissionaisAtivos.length > 0) {
+      if (!profissionaisAtivos.some((item) => String(item.id) === String(professionalId))) {
+        setProfessionalId(String(profissionaisAtivos[0].id));
+      }
     }
-  }, [professionalId, professionals]);
+  }, [professionalId, profissionaisAtivos, tipoPerfil]);
 
   useEffect(() => {
     if (profissionalSelecionado) {
@@ -906,12 +994,19 @@ function selecionarExames(event) {
       return false;
     }
 
-    if (profissionaisAtivos.length > 0 && !profissionalSelecionado) {
-      alert("Selecione um profissional.");
+    if (!profissionalSelecionado) {
+      alert(
+        tipoPerfil === "clinica"
+          ? "Selecione um profissional cadastrado na clínica."
+          : "Não foi possível identificar o profissional da conta. Verifique o cadastro."
+      );
       return false;
     }
 
     const conflito = (appointments || []).some((agendamento) => {
+      if (params.get("appointmentId") && String(agendamento.id) === params.get("appointmentId")) {
+        return false; // Ao editar, não conflitar com o próprio agendamento.
+      }
       if (agendamento.data !== data) return false;
 
       if (
@@ -959,6 +1054,75 @@ function selecionarExames(event) {
   const [email, setEmail] = useState("");
   const [semEmail, setSemEmail] = useState(false);
   const [endereco, setEndereco] = useState("");
+  const [cep, setCep] = useState("");
+  const [rua, setRua] = useState("");
+  const [numero, setNumero] = useState("");
+  const [complemento, setComplemento] = useState("");
+  const [bairro, setBairro] = useState("");
+  const [cidade, setCidade] = useState("");
+  const [estado, setEstado] = useState("");
+  const [pais, setPais] = useState("Brasil");
+  const [buscandoCep, setBuscandoCep] = useState(false);
+  const [mensagemCep, setMensagemCep] = useState("");
+  const [mostrarEnderecoCompleto, setMostrarEnderecoCompleto] = useState(false);
+
+  const possuiEnderecoEstruturado = Boolean(
+    cep.trim() || rua.trim() || numero.trim() || complemento.trim() ||
+    bairro.trim() || cidade.trim() || estado.trim()
+  );
+  const enderecoCompleto = possuiEnderecoEstruturado
+    ? [
+        [rua.trim(), numero.trim()].filter(Boolean).join(", "),
+        complemento.trim(),
+        bairro.trim(),
+        [cidade.trim(), estado.trim()].filter(Boolean).join(" - "),
+        cep.trim() ? `CEP ${cep.trim()}` : "",
+        pais.trim(),
+      ].filter(Boolean).join(" · ")
+    : endereco.trim();
+  const camposEndereco = {
+    endereco: enderecoCompleto,
+    cep: cep.trim(),
+    rua: rua.trim(),
+    numero: numero.trim(),
+    complemento: complemento.trim(),
+    bairro: bairro.trim(),
+    cidade: cidade.trim(),
+    estado: estado.trim(),
+    pais: pais.trim(),
+  };
+
+  const consultarCep = async () => {
+    const numeros = cep.replace(/\D/g, "");
+    if (numeros.length !== 8) {
+      setMensagemCep("Informe os 8 números do CEP brasileiro.");
+      return;
+    }
+    setBuscandoCep(true);
+    setMensagemCep("");
+    try {
+      const resposta = await fetch(`https://viacep.com.br/ws/${numeros}/json/`);
+      if (!resposta.ok) throw new Error("Consulta indisponível.");
+      const dados = await resposta.json();
+      if (dados.erro) {
+        setMensagemCep("CEP não encontrado. Preencha o endereço manualmente.");
+        return;
+      }
+      // O número e complemento fornecidos pelo paciente são preservados.
+      setRua(dados.logradouro || "");
+      setBairro(dados.bairro || "");
+      setCidade(dados.localidade || "");
+      setEstado(dados.uf || "");
+      setPais("Brasil");
+      setCep(dados.cep || numeros);
+      setMensagemCep("CEP encontrado. Confira a rua e informe o número do imóvel.");
+    } catch (erro) {
+      setMensagemCep("Não foi possível consultar o CEP. O preenchimento manual continua disponível.");
+    } finally {
+      setBuscandoCep(false);
+    }
+  };
+
 
   const pacientesEncontrados = useMemo(() => {
     const termo = buscaPaciente.trim().toLowerCase();
@@ -1055,6 +1219,14 @@ function selecionarExames(event) {
       setEmail(clienteExistente.email || "");
       setSemEmail(!clienteExistente.email);
       setEndereco(clienteExistente.endereco || "");
+      setCep(clienteExistente.cep || "");
+      setRua(clienteExistente.rua || "");
+      setNumero(clienteExistente.numero || "");
+      setComplemento(clienteExistente.complemento || "");
+      setBairro(clienteExistente.bairro || "");
+      setCidade(clienteExistente.cidade || "");
+      setEstado(clienteExistente.estado || "");
+      setPais(clienteExistente.pais || "Brasil");
       const nascimentoSalvo = clienteExistente.nascimento || "";
 
       setNascimento(nascimentoSalvo);
@@ -1255,8 +1427,124 @@ function selecionarExames(event) {
   // SALVAR CADASTRO / AVALIAÇÃO / AGENDAMENTO
   // =====================================================
 
+  // Agendamento simples: não grava avaliação inicial nem consulta clínica.
+  const handleAgendarRapido = async (evento) => {
+    evento.preventDefault();
+    if (salvandoAgendamento || editandoPeloProntuario) return;
+
+    if (clienteIdParam && !clienteExistente) {
+      alert("Aguarde o carregamento dos dados do paciente.");
+      return;
+    }
+
+    if (!validarHorario()) return;
+
+    const nomeLimpo = nome.trim().replace(/\s+/g, " ");
+    const telefoneLimpo = telefone.trim();
+    const partesNome = nomeLimpo.split(" ");
+    if (!clienteExistente &&
+        (partesNome.length < 2 || partesNome.some((parte) => parte.length < 2))) {
+      alert("Informe o nome e sobrenome do paciente.");
+      return;
+    }
+
+    const telefoneNumerico = telefoneLimpo.replace(/\D/g, "");
+    if (!clienteExistente &&
+        (telefoneNumerico.length < 7 || telefoneNumerico.length > 15 ||
+         !/^\+?[\d\s()-]+$/.test(telefoneLimpo))) {
+      alert("Informe um telefone válido, com 7 a 15 dígitos.");
+      return;
+    }
+
+    setSalvandoAgendamento(true);
+    let novoPacienteCriado = null;
+    try {
+      let cliente = clienteExistente;
+      if (!cliente) {
+        cliente = await addClient({
+          nome: nomeLimpo,
+          telefone: telefoneLimpo,
+          temWhatsapp,
+          email: semEmail ? "" : email.trim(),
+          semEmail,
+          ...camposEndereco,
+          anotacoesPaciente: anotacoesPaciente.trim(),
+          avaliacaoInicialConcluida: false,
+          avaliacaoInicial: null,
+          consultas: [],
+          receitas: [],
+          atestados: [],
+        });
+        if (!cliente) return;
+        novoPacienteCriado = cliente;
+      } else {
+        // Só atualiza contactos editados, preservando todos os campos clínicos.
+        const contactos = {
+          nome: nomeLimpo,
+          telefone: telefoneLimpo,
+          temWhatsapp,
+          email: semEmail ? "" : email.trim(),
+          semEmail,
+          ...camposEndereco,
+          anotacoesPaciente: anotacoesPaciente.trim(),
+        };
+        const alteracoes = Object.fromEntries(
+          Object.entries(contactos).filter(([chave, valor]) =>
+            valor !== (cliente[chave] ?? (typeof valor === "boolean" ? false : ""))
+          )
+        );
+        if (Object.keys(alteracoes).length > 0) {
+          await updateClient(cliente.id, alteracoes);
+          cliente = { ...cliente, ...alteracoes };
+        }
+      }
+
+      const appointmentId = params.get("appointmentId");
+      const agendamentoAnterior = (appointments || []).find(
+        (item) => String(item.id) === String(appointmentId)
+      );
+      const dadosAgendamento = {
+        data,
+        hora,
+        clienteId: cliente.id,
+        clienteNome: cliente.nome,
+        observacoes: agendamentoAnterior?.observacoes || "",
+        tipo: agendamentoAnterior?.tipo || "rapido",
+        professionalId: professionalId || null,
+        profissionalNome: profissionalSelecionado?.nome || "",
+        duracaoMin: Number(duracao),
+        status: agendamentoAnterior?.status || "agendado",
+      };
+
+      if (appointmentId) {
+        await updateAppointment(appointmentId, dadosAgendamento);
+      } else {
+        await addAppointment(dadosAgendamento);
+      }
+
+      alert("Agendamento guardado! A avaliação inicial e o histórico de consultas não foram alterados.");
+      navigate("/agenda");
+    } catch (erro) {
+      console.error("Erro ao guardar agendamento:", erro);
+      alert(
+        novoPacienteCriado
+          ? "O cadastro do paciente foi criado, mas o agendamento não foi guardado. Procure o paciente na Agenda e tente novamente."
+          : "Não foi possível guardar o agendamento. Tente novamente."
+      );
+      if (novoPacienteCriado) navigate("/agenda");
+    } finally {
+      setSalvandoAgendamento(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+
+    if (clienteExistente?.avaliacaoInicialConcluida && !editandoPeloProntuario) {
+      alert("Este paciente já concluiu a avaliação inicial. Para marcar um horário, use Agendar; para atender, use Nova consulta.");
+      irEtapa(1);
+      return;
+    }
 
 const nascimentoISO = converterNascimentoISO(nascimentoTexto);
 
@@ -1298,7 +1586,7 @@ if (tipo === "completo" && nascimentoISO === null) {
       telefone,
       temWhatsapp,
       email,
-      endereco,
+      ...camposEndereco,
       anotacoesPaciente,
     };
 
@@ -1442,12 +1730,36 @@ if (tipo === "completo" && nascimentoISO === null) {
       });
     }
 
-    alert(
-      examesPendentes.length > 0
-        ? `✅ Cadastro salvo.
-ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO enviado(s). Acrescente-os depois em Prontuário > Documentos.`
-        : "✅ Cadastro salvo!"
-    );
+    // Atribuir cada anexo ao paciente sem modificar a lógica de consultas.
+    // Fotos clínicas serão separadas por categoria na aba Fotos na próxima etapa.
+    if (tipo === "completo" && anexosClinicos.length) {
+      const resultados = await Promise.allSettled(
+        anexosClinicos.map((item) => salvarExame(cliente.id, {
+          arquivo: item.arquivo,
+          tipoExame: item.tipoExame.trim() ||
+            (item.categoria === "foto_clinica" ? "Fotografia clínica" : "Exame clínico"),
+          dataExame: item.dataExame,
+          origem: item.categoria === "foto_clinica" ? "Fotografia clínica" :
+            (item.origem.trim() || "Avaliação inicial"),
+          observacoes: "",
+          consultaId: "",
+        })),
+      );
+      const enviados = resultados.filter((r) => r.status === "fulfilled").length;
+      const falhas = resultados.filter((r) => r.status === "rejected");
+      if (falhas.length) {
+        console.warn("Anexos pendentes:", falhas.map((f) => f.reason?.message));
+        alert(
+          `Cadastro guardado, mas ${falhas.length} de ${anexosClinicos.length} anexo(s) NÃO foram enviados.\n` +
+          `${enviados} arquivo(s) enviado(s). Guarde os originais.\n` +
+          `Não volte a guardar a avaliação só para tentar o envio. Use Prontuário > Exames depois de configurar a API.`,
+        );
+      } else {
+        alert(`Cadastro guardado e ${enviados} anexo(s) enviado(s).`);
+      }
+    } else {
+      alert("Cadastro guardado!");
+    }
 
     if (editandoPeloProntuario) {
       navigate(`/prontuario?clienteId=${cliente.id}`);
@@ -1617,55 +1929,6 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
 
   const iconesEtapas = ["👤", "🩺", "📋", "💙", "✓"];
 
-  const Campo = ({
-    titulo,
-    valor,
-    alterar,
-    tipoCampo = "text",
-    obrigatorio = false,
-    placeholder = "",
-  }) => (
-    <div className="col-md-6">
-      <label className="form-label">{titulo}</label>
-
-      <input
-        className="form-control"
-        type={tipoCampo}
-        value={valor}
-        onChange={(e) => alterar(e.target.value)}
-        required={obrigatorio && etapa === 5}
-        placeholder={placeholder}
-      />
-    </div>
-  );
-
-  const GrupoOpcoes = ({ titulo, opcoes, selecionadas, alterar }) => (
-    <div className="col-12">
-      <label className="form-label d-block">{titulo}</label>
-
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 8,
-        }}
-      >
-        {opcoes.map((opcao) => (
-          <label key={opcao} className="proflex-clinical-option">
-            <input
-              type="checkbox"
-              className="form-check-input"
-              checked={selecionadas.includes(opcao)}
-              onChange={() => alterar(opcao)}
-            />
-
-            <span>{opcao}</span>
-          </label>
-        ))}
-      </div>
-    </div>
-  );
-
   // =====================================================
   // INTERFACE PRINCIPAL
   // =====================================================
@@ -1777,13 +2040,37 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
                   <div className="col-md-3">
                     <label className="form-label">Hora</label>
 
-                    <input
-                      type="time"
-                      step="300"
-                      className="form-control"
-                      value={hora}
-                      onChange={(e) => setHora(e.target.value)}
-                    />
+                    {horarioPersonalizado ? (
+                      <input
+                        type="time"
+                        step="300"
+                        className="form-control"
+                        value={hora}
+                        onChange={(e) => setHora(e.target.value)}
+                        aria-label="Informar horário personalizado"
+                      />
+                    ) : (
+                      <select
+                        className="form-select"
+                        aria-label="Hora do agendamento"
+                        value={hora}
+                        onChange={(e) => setHora(e.target.value)}
+                      >
+                        {!horariosSugeridos.includes(hora) && (
+                          <option value={hora}>{hora} (personalizado)</option>
+                        )}
+                        {horariosSugeridos.map((horario) => (
+                          <option key={horario} value={horario}>{horario}</option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-link btn-sm p-0 mt-1 text-start"
+                      onClick={() => setHorarioPersonalizado((atual) => !atual)}
+                    >
+                      {horarioPersonalizado ? "Escolher da lista" : "Outro horário..."}
+                    </button>
                   </div>
 
                   {!editandoPeloProntuario && (
@@ -1796,9 +2083,14 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
                         <select
                           className="form-select"
                           value={professionalId}
+                          disabled={tipoPerfil === "autonomo"}
                           onChange={(e) => setProfessionalId(e.target.value)}
                         >
-                          <option value="">Selecione</option>
+                          <option value="">
+                            {tipoPerfil === "clinica"
+                              ? "Selecione um profissional"
+                              : "A carregar profissional..."}
+                          </option>
 
                           {profissionaisAtivos.map((profissional) => (
                             <option
@@ -1814,15 +2106,39 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
                       <div className="col-md-2">
                         <label className="form-label">Duração (min)</label>
 
-                        <input
-                          type="number"
-                          min="5"
-                          max="480"
-                          step="5"
-                          className="form-control"
-                          value={duracao}
-                          onChange={(e) => setDuracao(Number(e.target.value))}
-                        />
+                        {duracaoPersonalizada ? (
+                          <input
+                            type="number"
+                            min="5"
+                            max="480"
+                            step="5"
+                            className="form-control"
+                            value={duracao}
+                            onChange={(e) => setDuracao(Number(e.target.value))}
+                            aria-label="Duração personalizada em minutos"
+                          />
+                        ) : (
+                          <select
+                            className="form-select"
+                            aria-label="Duração da consulta"
+                            value={Number(duracao)}
+                            onChange={(e) => setDuracao(Number(e.target.value))}
+                          >
+                            {![15, 30, 45, 60, 75, 90, 120, 150, 180, 240].includes(Number(duracao)) && (
+                              <option value={Number(duracao)}>{duracao} min (personalizado)</option>
+                            )}
+                            {[15, 30, 45, 60, 75, 90, 120, 150, 180, 240].map((minutos) => (
+                              <option key={minutos} value={minutos}>{minutos} min</option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-link btn-sm p-0 mt-1 text-start"
+                          onClick={() => setDuracaoPersonalizada((atual) => !atual)}
+                        >
+                          {duracaoPersonalizada ? "Escolher da lista" : "Outra duração..."}
+                        </button>
                       </div>
                     </>
                   )}
@@ -1883,7 +2199,7 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
                     </div>
                   )}
 
-                  <Campo
+                  <CampoEstavel
                     titulo="Nome completo"
                     valor={nome}
                     alterar={setNome}
@@ -2010,11 +2326,81 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
                     </label>
                   </div>
 
-                  <Campo
-                    titulo="Endereço"
-                    valor={endereco}
-                    alterar={setEndereco}
-                  />
+                  <div className="col-12 mt-2">
+                    <button type="button" className="btn btn-outline-secondary"
+                      onClick={() => setMostrarEnderecoCompleto((aberto) => !aberto)}>
+                      {mostrarEnderecoCompleto ? "Ocultar endereço completo" : "Preencher endereço completo (CEP, rua, número...)"}
+                    </button>
+                    {!mostrarEnderecoCompleto && enderecoCompleto && (
+                      <small className="d-block text-muted mt-2">{enderecoCompleto}</small>
+                    )}
+                  </div>
+                  {mostrarEnderecoCompleto && (
+                    <>
+                  <div className="col-md-3">
+                    <label className="form-label">País</label>
+                    <input className="form-control" value={pais}
+                      onChange={(e) => setPais(e.target.value)} placeholder="Brasil" />
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label">CEP / código postal</label>
+                    <input className="form-control" value={cep} maxLength={14}
+                      onChange={(e) => { setCep(e.target.value); setMensagemCep(""); }}
+                      placeholder="00000-000" />
+                  </div>
+                  <div className="col-md-3 d-flex align-items-end">
+                    <button type="button" className="btn btn-outline-primary w-100"
+                      onClick={consultarCep} disabled={buscandoCep || !/^brasil$/i.test(pais.trim())}>
+                      {buscandoCep ? "A consultar..." : "Buscar pelo CEP"}
+                    </button>
+                  </div>
+                  <div className="col-12">
+                    {mensagemCep && <small role="status" className="text-muted">{mensagemCep}</small>}
+                    {!/^brasil$/i.test(pais.trim()) && (
+                      <small className="text-muted">A pesquisa por CEP funciona apenas para endereços brasileiros. Pode preencher os campos manualmente.</small>
+                    )}
+                  </div>
+                  <div className="col-md-7">
+                    <label className="form-label">Rua / avenida</label>
+                    <input className="form-control" value={rua}
+                      onChange={(e) => setRua(e.target.value)} />
+                  </div>
+                  <div className="col-md-2">
+                    <label className="form-label">Número</label>
+                    <input className="form-control" value={numero}
+                      onChange={(e) => setNumero(e.target.value)} />
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label">Complemento</label>
+                    <input className="form-control" value={complemento}
+                      onChange={(e) => setComplemento(e.target.value)} />
+                  </div>
+                  <div className="col-md-4">
+                    <label className="form-label">Bairro</label>
+                    <input className="form-control" value={bairro}
+                      onChange={(e) => setBairro(e.target.value)} />
+                  </div>
+                  <div className="col-md-5">
+                    <label className="form-label">Cidade</label>
+                    <input className="form-control" value={cidade}
+                      onChange={(e) => setCidade(e.target.value)} />
+                  </div>
+                  <div className="col-md-3">
+                    <label className="form-label">Estado / província</label>
+                    <input className="form-control" value={estado}
+                      onChange={(e) => setEstado(e.target.value)} />
+                  </div>
+                  {Boolean(endereco.trim()) && !possuiEnderecoEstruturado && (
+                    <div className="col-12">
+                      <label className="form-label">Endereço antigo cadastrado</label>
+                      <input className="form-control" value={endereco}
+                        onChange={(e) => setEndereco(e.target.value)} />
+                      <small className="text-muted">Preencha os campos acima para actualizar o endereço sem perder o registo anterior.</small>
+                    </div>
+                  )}
+                    </>
+                  )}
+
 
                   <TextoLongo
                     titulo="Anotações do paciente"
@@ -2048,21 +2434,21 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
 
                      
 
-                      <GrupoOpcoes
+                      <GrupoOpcoesEstavel
                         titulo="Comorbidades"
                         opcoes={COMORBIDADES || []}
                         selecionadas={comorb}
                         alterar={toggleComorb}
                       />
 
-                      <GrupoOpcoes
+                      <GrupoOpcoesEstavel
                         titulo="Condições musculoesqueléticas"
                         opcoes={DOENCAS_MUSCULOESQUELETICAS}
                         selecionadas={doencasExtras}
                         alterar={toggleDoenca}
                       />
 
-                      <GrupoOpcoes
+                      <GrupoOpcoesEstavel
                         titulo="Condições neurológicas"
                         opcoes={DOENCAS_NEUROLOGICAS}
                         selecionadas={doencasNeurologicas}
@@ -2158,15 +2544,6 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
                 </>
               )}
 
-              {cameraExameAberta && (
-  <div className="col-12">
-    <CameraExame
-      onCapture={receberFotoExame}
-      onClose={() => setCameraExameAberta(false)}
-    />
-  </div>
-)}
-
               {/* ETAPA 3 — AVALIAÇÃO */}
 
               {etapa === 3 && (
@@ -2236,6 +2613,9 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
                     valor={observacoes}
                     alterar={setObservacoes}
                   />
+                  {tipo !== "rapido" && (
+                    <AnexosAtendimento value={anexosClinicos} onChange={setAnexosClinicos} />
+                  )}
                 </>
               )}
 
@@ -2243,6 +2623,8 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
 
               {etapa === 5 && (
                 <>
+                  {!painelRevisao && (
+                    <>
                   <div className="col-12 pf-review">
                     <h3>Revisão do cadastro</h3>
                     <p>
@@ -2270,7 +2652,7 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
 
                       <div>
                         <small>Endereço</small>
-                        <strong>{endereco || "Não informado"}</strong>
+                        <strong>{enderecoCompleto || "Não informado"}</strong>
                       </div>
 
                       <div>
@@ -2454,7 +2836,26 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
                   )}
 
                   {clienteExistente && (
+                    <div className="col-12 d-flex flex-wrap gap-3 mt-4">
+                      <button type="button" className="btn btn-outline-primary"
+                        onClick={() => setPainelRevisao("documentos")}>📄 Abrir documentos (receita e atestado)</button>
+                      <button type="button" className="btn btn-outline-primary"
+                        onClick={() => setPainelRevisao("profissional")}>👤 Abrir dados do profissional</button>
+                    </div>
+                  )}
+                    </>
+                  )}
+                  {painelRevisao && (
+                    <div className="col-12 d-flex align-items-center gap-3 flex-wrap my-3">
+                      <button type="button" className="btn btn-outline-secondary"
+                        onClick={() => setPainelRevisao(null)}>← Voltar à revisão</button>
+                      <h3 className="m-0">{painelRevisao === "documentos" ? "Documentos" : "Dados do profissional"}</h3>
+                    </div>
+                  )}
+                  {clienteExistente && painelRevisao && (
                     <>
+                      {painelRevisao === "documentos" && (
+                        <>
                       <SectionHeader
                         number="7"
                         title="Documentos"
@@ -2516,6 +2917,10 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
                         </button>
                       </div>
 
+                        </>
+                      )}
+                      {painelRevisao === "profissional" && (
+                        <>
                       <SectionHeader
                         number="8"
                         title="Dados do profissional"
@@ -2563,6 +2968,8 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
                           Excluir paciente
                         </button>
                       </div>
+                        </>
+                      )}
                     </>
                   )}
                 </>
@@ -2571,7 +2978,7 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
 
             {/* NAVEGAÇÃO INFERIOR */}
 
-            <div className="pf-wizard-footer">
+            <div className="pf-wizard-footer" style={etapa === 5 && painelRevisao ? { display: "none" } : undefined}>
               <button
                 type="button"
                 className="btn btn-outline-secondary"
@@ -2585,44 +2992,39 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
 
 
 
-{etapa === 2 && tipo !== "rapido" && (
-  <div className="d-flex gap-2 flex-wrap align-items-center">
-    <label className="btn btn-outline-primary mb-0">
-      + Anexar exame
-      <input
-        type="file"
-        accept=".pdf,.jpg,.jpeg,.png"
-        multiple
-        hidden
-        onChange={selecionarExames}
-      />
-    </label>
-
-    <button
-      type="button"
-      className="btn btn-outline-secondary"
-      onClick={() => setCameraExameAberta(true)}
-    >
-      📷 Tirar foto
-    </button>
-
-    {examesPendentes.length > 0 && (
-      <small>
-        {examesPendentes.length} arquivo(s) selecionado(s)
-      </small>
-    )}
-  </div>
-)}
 
 
+
+
+              <div className="pf-wizard-actions">
+              {etapa === 1 && !editandoPeloProntuario && (
+                <button
+                  type="button"
+                  className="btn pf-next"
+                  style={{ minWidth: 180 }}
+                  onClick={handleAgendarRapido}
+                  disabled={salvandoAgendamento}
+                >
+                  {salvandoAgendamento ? "A guardar..." : "📅 Agendar"}
+                </button>
+              )}
 
               {etapa < 5 ? (
                 <button
                   type="button"
                   className="btn pf-next"
-                  onClick={() => irEtapa(etapa + 1)}
+                  onClick={() => {
+                    if (etapa === 1 && clienteExistente?.avaliacaoInicialConcluida && !editandoPeloProntuario) {
+                      navigate(`/consulta?clienteId=${encodeURIComponent(clienteExistente.id)}`);
+                      return;
+                    }
+                    if (etapa === 1 && tipo === "rapido") setTipo("completo");
+                    irEtapa(etapa + 1);
+                  }}
                 >
-                  Continuar →
+                  {etapa === 1 && clienteExistente?.avaliacaoInicialConcluida && !editandoPeloProntuario
+                    ? "Nova consulta →"
+                    : "Continuar →"}
                 </button>
               ) : (
                 <button
@@ -2634,6 +3036,7 @@ ATENÇÃO: ${examesPendentes.length} arquivo(s) apenas selecionado(s), mas NÃO 
                   {clienteExistente ? "Salvar alterações" : "Salvar cadastro"}
                 </button>
               )}
+              </div>
             </div>
           </form>
         </div>
