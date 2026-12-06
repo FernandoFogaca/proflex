@@ -6,9 +6,14 @@ import { VitePWA } from 'vite-plugin-pwa'
 export default defineConfig({
   plugins: [
     react(),
-    VitePWA({
-      registerType: 'autoUpdate',
-      manifest: {
+   VitePWA({
+  registerType: 'autoUpdate',
+
+  workbox: {
+    maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+  },
+
+  manifest: {
         name: 'ProFlex',
         short_name: 'ProFlex',
         description: 'Sistema de gestão para profissionais de saúde',

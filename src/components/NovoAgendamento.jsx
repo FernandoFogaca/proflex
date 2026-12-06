@@ -2,6 +2,10 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { jsPDF } from "jspdf";
 import { useApp } from "../context/AppContext.jsx";
+import { validarArquivoExame } from "../services/exames.js";
+import CameraExame from "./CameraExame.jsx";
+
+
 
 // =====================================================
 // FUNÇÕES AUXILIARES
@@ -712,8 +716,51 @@ const TextoLongo = ({ titulo, valor, alterar, placeholder = "" }) => (
   </div>
 );
 
+
+
+
 export default function NovoAgendamento() {
   const [etapa, setEtapa] = useState(1);
+
+
+
+const [examesPendentes, setExamesPendentes] = useState([]);
+
+
+const [cameraExameAberta, setCameraExameAberta] = useState(false);
+
+function receberFotoExame(arquivo) {
+  try {
+    validarArquivoExame(arquivo);
+
+    setExamesPendentes((anteriores) => [
+      ...anteriores,
+      arquivo,
+    ]);
+
+    setCameraExameAberta(false);
+  } catch (erro) {
+    alert(erro.message);
+  }
+}
+
+
+function selecionarExames(event) {
+  const arquivos = Array.from(event.target.files || []);
+
+  try {
+    arquivos.forEach(validarArquivoExame);
+
+    setExamesPendentes((anteriores) => [
+      ...anteriores,
+      ...arquivos,
+    ]);
+  } catch (erro) {
+    alert(erro.message);
+  }
+
+  event.target.value = "";
+}
 
   const [tema, setTema] = useState(() => {
     try {
@@ -2106,6 +2153,15 @@ if (tipo === "completo" && nascimentoISO === null) {
                 </>
               )}
 
+              {cameraExameAberta && (
+  <div className="col-12">
+    <CameraExame
+      onCapture={receberFotoExame}
+      onClose={() => setCameraExameAberta(false)}
+    />
+  </div>
+)}
+
               {/* ETAPA 3 — AVALIAÇÃO */}
 
               {etapa === 3 && (
@@ -2521,6 +2577,39 @@ if (tipo === "completo" && nascimentoISO === null) {
               </button>
 
               <span className="pf-save-note">Etapa {etapa} de 5</span>
+
+
+
+{etapa === 2 && tipo !== "rapido" && (
+  <div className="d-flex gap-2 flex-wrap align-items-center">
+    <label className="btn btn-outline-primary mb-0">
+      + Anexar exame
+      <input
+        type="file"
+        accept=".pdf,.jpg,.jpeg,.png"
+        multiple
+        hidden
+        onChange={selecionarExames}
+      />
+    </label>
+
+    <button
+      type="button"
+      className="btn btn-outline-secondary"
+      onClick={() => setCameraExameAberta(true)}
+    >
+      📷 Tirar foto
+    </button>
+
+    {examesPendentes.length > 0 && (
+      <small>
+        {examesPendentes.length} arquivo(s) selecionado(s)
+      </small>
+    )}
+  </div>
+)}
+
+
 
               {etapa < 5 ? (
                 <button

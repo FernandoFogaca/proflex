@@ -106,14 +106,17 @@ function Icon({ name, size = 20 }) {
   );
 }
 
+
 const MENU = [
   { key: "resumo", label: "Resumo", icon: "dashboard" },
   { key: "clinico", label: "Avaliação", icon: "heart" },
   { key: "consultas", label: "Consultas", icon: "calendar" },
   { key: "evolucao", label: "Evolução", icon: "chart" },
   { key: "fotos", label: "Fotos", icon: "images" },
+  { key: "exames", label: "Exames", icon: "file" },
   { key: "documentos", label: "Documentos", icon: "file" },
 ];
+
 
 const premiumCSS = `
 .pfp {
