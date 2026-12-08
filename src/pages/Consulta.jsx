@@ -113,6 +113,7 @@ export default function Consulta() {
         if (anexosEnviadosRef.current.has(item.id)) continue;
         await salvarExame(paciente.id, {
           arquivo: item.arquivo,
+          categoria: item.categoria,
           tipoExame: item.tipoExame.trim() ||
             (item.categoria === "foto_clinica" ? "Fotografia clínica" : "Exame clínico"),
           dataExame: item.dataExame,

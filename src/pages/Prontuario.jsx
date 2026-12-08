@@ -1,8 +1,14 @@
+import { auth as authPerfilPF } from "../services/firebase.js";
+import { lerPerfilDocumentosPF, salvarPerfilDocumentosPF } from "../services/exames.js";
+import { useRef as useDocumentoRefPF } from "react";
+import { guardarDocumentoClinicoPF, listarDocumentosClinicosPF, abrirDocumentoClinicoPF, cancelarDocumentoClinicoPF } from "../services/exames.js";
+import { contarAnexosPaciente } from "../services/exames.js";
 import { useState, useEffect } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useApp } from "../context/AppContext.jsx";
 import { jsPDF } from "jspdf";
 import ExamesPacienteCloud from "../components/ExamesPacienteCloud.jsx";
+import { listarExames, obterUrlExame } from "../services/exames.js";
 
 const ICONS = {
   search: <path d="m21 21-4.3-4.3M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z" />,
@@ -662,6 +668,9 @@ export default function Prontuario() {
   const [mostrarResultados, setMostrarResultados] = useState(false);
   const [salvandoFoto, setSalvandoFoto] = useState(false);
   const [consultaSelecionada, setConsultaSelecionada] = useState(null);
+  const [fotosCloud, setFotosCloud] = useState([]);
+  const [carregandoFotosCloud, setCarregandoFotosCloud] = useState(false);
+  const [erroFotosCloud, setErroFotosCloud] = useState("");
   const [mostrarAvisoAvaliacao, setMostrarAvisoAvaliacao] = useState(false);
   const [mostrarAtestado, setMostrarAtestado] = useState(false);
   const [dataAtestado, setDataAtestado] = useState(
@@ -698,8 +707,65 @@ export default function Prontuario() {
     setBusca("");
     setMostrarResultados(false);
     setConsultaSelecionada(null);
+    setFotosCloud([]);
+    setErroFotosCloud("");
     setAba("resumo");
   }, [clienteId]);
+
+  const [resumoAnexosPF, setResumoAnexosPF] = useState(null);
+  const resumoPacienteIdPF = paciente?.id;
+
+  useEffect(() => {
+    if (!resumoPacienteIdPF || aba !== "resumo") return;
+    let ativo = true;
+    setResumoAnexosPF({ id: resumoPacienteIdPF, estado: "carregando" });
+    contarAnexosPaciente(resumoPacienteIdPF)
+      .then(dados => {
+        if (ativo) setResumoAnexosPF({ id: resumoPacienteIdPF, estado: "pronto", ...dados });
+      })
+      .catch(() => {
+        if (ativo) setResumoAnexosPF({ id: resumoPacienteIdPF, estado: "erro" });
+      });
+    return () => { ativo = false; };
+  }, [resumoPacienteIdPF, aba]);
+
+  const contagemResumoPF = (tipo) => {
+    if (resumoAnexosPF?.id !== resumoPacienteIdPF || resumoAnexosPF?.estado === "carregando") return "…";
+    if (resumoAnexosPF?.estado !== "pronto") return "—";
+    // Fotografias antigas, guardadas nas consultas antes da integracao Cloudinary.
+    const antigas = tipo === "fotos" ? (paciente?.consultas || []).reduce(
+      (total, consulta) => total + (Array.isArray(consulta.fotos) ? consulta.fotos.length : 0), 0
+    ) : 0;
+    return resumoAnexosPF[tipo] + antigas;
+  };
+
+  useEffect(() => {
+    let ativo = true;
+    if (!paciente?.id || aba !== "fotos") {
+      return () => { ativo = false; };
+    }
+
+    setFotosCloud([]);
+    setCarregandoFotosCloud(true);
+    setErroFotosCloud("");
+
+    listarExames(paciente.id, { incluirFotos: true })
+      .then((itens) => {
+        const fotos = itens.filter((item) => item.categoria === "foto_clinica").map((item) => {
+          const url = typeof item.url === "string" && item.url.startsWith("https://api.cloudinary.com/") ? item.url : "";
+          return { ...item, url, erroUrl: url ? "" : (item.erroUrl || "Fotografia indisponível.") };
+        });
+        if (ativo) setFotosCloud(fotos);
+      })
+      .catch((error) => {
+        if (ativo) setErroFotosCloud(error.message || "Não foi possível carregar as fotografias.");
+      })
+      .finally(() => {
+        if (ativo) setCarregandoFotosCloud(false);
+      });
+
+    return () => { ativo = false; };
+  }, [paciente?.id, aba]);
 
   const pacientesFiltrados = (clients || []).filter((item) => {
     const termo = busca.trim().toLowerCase();
@@ -1017,7 +1083,168 @@ export default function Prontuario() {
     window.open(doc.output("bloburl"), "_blank");
   };
 
+  // PF_DOCUMENTOS_CENTRALIZADOS
+  const uidPerfilPF = authPerfilPF.currentUser?.uid || "";
+  const camposPerfilPF = [["Nome", "nome",160],["Registro profissional", "registro",80],["E-mail", "email",160],["Telefone", "telefone",60],["Endereço", "endereco",300]];
+  const [perfilDocPF, setPerfilDocPF] = useState({ uid: "", dados: null, salvo: null, erro: "" });
+  const [versaoPerfilPF, setVersaoPerfilPF] = useState(0);
+  const [salvandoPerfilPF, setSalvandoPerfilPF] = useState(false);
+  const [editorDocPF, setEditorDocPF] = useState({ pacienteId: "", receita: false, texto: "", destinatario: "" });
+  useEffect(() => {
+    if (aba !== "documentos" || !uidPerfilPF) return;
+    let ativo = true;
+    setPerfilDocPF({ uid: uidPerfilPF, dados: null, salvo: null, erro: "" });
+    lerPerfilDocumentosPF().then(dados => {
+      if (ativo && authPerfilPF.currentUser?.uid === uidPerfilPF) setPerfilDocPF({ uid: uidPerfilPF, dados, salvo: dados, erro: "" });
+    }).catch(() => { if (ativo) setPerfilDocPF({ uid: uidPerfilPF, dados: null, salvo: null, erro: "Não foi possível carregar os dados profissionais." }); });
+    return () => { ativo = false; };
+  }, [aba, uidPerfilPF, versaoPerfilPF]);
+  useEffect(() => {
+    setEditorDocPF({ pacienteId: paciente?.id || "", receita: false, texto: "", destinatario: "" });
+    setObservacoesAtestado("");
+    setMostrarAtestado(false);
+  }, [paciente?.id, uidPerfilPF]);
+  const perfilAtualPF = perfilDocPF.uid === uidPerfilPF ? perfilDocPF.dados : null;
+  const perfilSalvoPF = perfilDocPF.uid === uidPerfilPF ? perfilDocPF.salvo : null;
+  const perfilAlteradoPF = JSON.stringify(perfilAtualPF) !== JSON.stringify(perfilSalvoPF);
+  const perfilProntoPF = Boolean(uidPerfilPF && perfilSalvoPF?.nome?.trim() && perfilSalvoPF?.registro?.trim() && !perfilAlteradoPF && !salvandoPerfilPF);
+  const editorAtualPF = editorDocPF.pacienteId === paciente?.id ? editorDocPF : { receita: false, texto: "", destinatario: "" };
+  const editarDocPF = (campos) => setEditorDocPF(prev => ({ ...(prev.pacienteId === paciente?.id ? prev : { receita: false, texto: "", destinatario: "" }), pacienteId: paciente?.id, ...campos }));
+  const gravarPerfilPF = async () => {
+    if (!perfilAtualPF || salvandoPerfilPF || !perfilAtualPF.nome.trim() || !perfilAtualPF.registro.trim()) return;
+    const uid = uidPerfilPF;
+    setSalvandoPerfilPF(true);
+    try {
+      const dados = await salvarPerfilDocumentosPF(perfilAtualPF);
+      if (authPerfilPF.currentUser?.uid === uid) setPerfilDocPF({ uid, dados, salvo: dados, erro: "", aviso: "Dados profissionais salvos para esta conta." });
+    } catch { setPerfilDocPF(prev => prev.uid === uid ? { ...prev, erro: "Não foi possível confirmar o salvamento.", aviso: "" } : prev); }
+    finally { setSalvandoPerfilPF(false); }
+  };
+  const dadosEmissorPF = () => {
+    if (!perfilProntoPF) return null;
+    const p = perfilSalvoPF;
+    return [p.nome, `Registro: ${p.registro}`, p.email, p.telefone, p.endereco].filter(Boolean).join(" | ");
+  };
+  const montarDocumentoPF = (titulo, texto, destinatario = "", data = "") => {
+    const doc = new jsPDF({unit: "pt", format: "a4"});
+    const largura = doc.internal.pageSize.getWidth() - 80;
+    const altura = doc.internal.pageSize.getHeight();
+    let y = 42;
+    const linhas = (valor, negrito = false) => {
+      doc.setFont("helvetica", negrito ? "bold" : "normal");
+      doc.setFontSize(11);
+      for (const linha of doc.splitTextToSize(String(valor || ""), largura)) {
+        if (y > altura - 58) { doc.addPage(); y = 42; }
+        doc.text(linha, 40, y); y += 16;
+      }
+      y += 8;
+    };
+    doc.setFont("helvetica", "bold"); doc.setFontSize(19); doc.text("ProFlex",40,y); y+=28;
+    linhas(titulo + " — RASCUNHO", true);
+    linhas(`Paciente: ${paciente.nome || ""}`);
+    if (paciente.nascimento) linhas(`Nascimento: ${String(paciente.nascimento).split("-").reverse().join("/")}`);
+    if (destinatario.trim()) linhas(`Destinatário: ${destinatario.trim()}`);
+    if (data) linhas(`Data do atendimento: ${data.split("-").reverse().join("/")}`);
+    linhas(`Gerado em: ${new Date().toLocaleString("pt-BR")}`);
+    linhas(texto);
+    linhas("Dados profissionais informados:", true);
+    linhas(dadosEmissorPF());
+    linhas("Rascunho. Requer revisão, validação e assinatura do profissional habilitado. Não constitui documento assinado.");
+    return doc;
+  };
+  const historicoLegadoPF = [
+    ...(Array.isArray(paciente?.receitas) ? paciente.receitas.map(r => ({...r, tipo: "Receita"})) : []),
+    ...(Array.isArray(paciente?.atestados) ? paciente.atestados.map(r => ({...r, tipo: "Atestado"})) : []),
+  ].sort((a,b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+
+  // PF_DOCUMENTOS_HISTORICO
+  const [historicoDocPF, setHistoricoDocPF] = useState({ pacienteId: null, lista: null, erro: "" });
+  const [versaoDocPF, setVersaoDocPF] = useState(0);
+  const [operacaoDocPF, setOperacaoDocPF] = useState(null);
+  const [mensagemDocPF, setMensagemDocPF] = useState(null);
+  const lockDocPF = useDocumentoRefPF(false);
+  const idDocPF = paciente?.id;
+  useEffect(() => {
+    if (!idDocPF || aba !== "documentos") return;
+    let ativo = true;
+    setHistoricoDocPF({ pacienteId: idDocPF, lista: null, erro: "" });
+    listarDocumentosClinicosPF(idDocPF)
+      .then(lista => { if (ativo) setHistoricoDocPF({ pacienteId: idDocPF, lista, erro: "" }); })
+      .catch(() => { if (ativo) setHistoricoDocPF({ pacienteId: idDocPF, lista: null, erro: "Não foi possível carregar o histórico." }); });
+    return () => { ativo = false; };
+  }, [idDocPF, aba, versaoDocPF]);
+
+  const guardarPdfDocPF = async (doc, tipo, fecharAtestado = false) => {
+    if (!idDocPF || lockDocPF.current) return;
+    const id = idDocPF;
+    lockDocPF.current = true;
+    setOperacaoDocPF({ pacienteId: id, texto: "Salvando documento..." });
+    setMensagemDocPF(null);
+    // Gerar uma única cópia e guardar os mesmos bytes apresentados ao usuário.
+    let janela = null;
+    let confirmado = false;
+    try {
+      janela = window.open("about:blank", "_blank");
+      if (janela) janela.opener = null;
+      const blob = doc.output("blob");
+      await guardarDocumentoClinicoPF(id, blob, tipo);
+      confirmado = true;
+      if (tipo === "Receita") setEditorDocPF(prev => prev.pacienteId === id ? {...prev, receita:false, texto:""} : prev);
+      setVersaoDocPF(v => v + 1);
+      setMensagemDocPF({ pacienteId: id, erro: false, texto: "Documento guardado no histórico como rascunho." });
+      if (fecharAtestado) setMostrarAtestado(false);
+      if (janela && !janela.closed) {
+        const url = URL.createObjectURL(blob);
+        janela.location.replace(url);
+        setTimeout(() => URL.revokeObjectURL(url), 300000);
+      }
+    } catch (erro) {
+      if (janela && !janela.closed) janela.close();
+      setMensagemDocPF({ pacienteId: id, erro: true, texto: confirmado ? "Documento guardado. Abra pelo histórico." : "Não foi possível confirmar o salvamento. Confira o histórico antes de repetir." });
+      setVersaoDocPF(v => v + 1);
+    } finally { lockDocPF.current = false; setOperacaoDocPF(null); }
+  };
+
+  const consultarDocPF = async (item) => {
+    if (!idDocPF || lockDocPF.current) return;
+    if (item.status === "cancelado" && !window.confirm("Este documento está cancelado. Abrir somente para consulta histórica?")) return;
+    lockDocPF.current = true;
+    setOperacaoDocPF({ pacienteId: idDocPF, texto: "Abrindo documento..." });
+    setMensagemDocPF(null);
+    let janela = null;
+    try {
+      janela = window.open("about:blank", "_blank");
+      if (!janela) throw new Error("Permita pop-ups para abrir o PDF.");
+      janela.opener = null;
+      const url = await abrirDocumentoClinicoPF(idDocPF, item.id);
+      janela.location.replace(url);
+    } catch (erro) {
+      if (janela && !janela.closed) janela.close();
+      setMensagemDocPF({ pacienteId: idDocPF, erro: true, texto: "Não foi possível abrir o PDF. Verifique a conexão e os pop-ups." });
+    } finally { lockDocPF.current = false; setOperacaoDocPF(null); }
+  };
+
+  const cancelarDocPF = async (item) => {
+    if (!idDocPF || lockDocPF.current || item.status === "cancelado") return;
+    const motivo = window.prompt("Motivo do cancelamento (o PDF original permanecerá guardado):");
+    if (motivo === null || !motivo.trim()) return;
+    if (motivo.trim().length > 300) { alert("O motivo deve ter até 300 caracteres."); return; }
+    lockDocPF.current = true;
+    setOperacaoDocPF({ pacienteId: idDocPF, texto: "Registrando cancelamento..." });
+    setMensagemDocPF(null);
+    try {
+      await cancelarDocumentoClinicoPF(idDocPF, item.id, motivo.trim());
+      setMensagemDocPF({ pacienteId: idDocPF, erro: false, texto: "Cancelamento registrado. PDF original preservado." });
+    } catch { setMensagemDocPF({ pacienteId: idDocPF, erro: true, texto: "Não foi possível confirmar o cancelamento." }); }
+    finally { lockDocPF.current = false; setOperacaoDocPF(null); setVersaoDocPF(v => v + 1); }
+  };
+  const ocupadoDocPF = Boolean(operacaoDocPF);
+  const listaDocPF = historicoDocPF.pacienteId === idDocPF ? historicoDocPF.lista : null;
+  const erroDocPF = historicoDocPF.pacienteId === idDocPF ? historicoDocPF.erro : "";
+  const dataDocPF = valor => valor ? new Date(valor).toLocaleString("pt-BR") : "—";
+
   const gerarRelatorioClinicoPDF = () => {
+    if (!perfilProntoPF) return;
     if (!paciente) return;
 
     const doc = new jsPDF({ unit: "pt", format: "a4" });
@@ -1107,102 +1334,22 @@ export default function Prontuario() {
       "Documento gerado a partir dos registros clínicos disponíveis no ProFlex. Requer revisão e validação do profissional responsável.",
     );
 
-    window.open(doc.output("bloburl"), "_blank");
+    adicionarCampo("Dados profissionais informados", dadosEmissorPF());
+    void guardarPdfDocPF(doc, "Relatório clínico", false);
   };
 
   const gerarAtestadoPDF = () => {
-    if (!paciente || !dataAtestado) return;
-
-    const doc = new jsPDF();
-    const margem = 20;
-    const largura = doc.internal.pageSize.getWidth() - 40;
-    const data = dataAtestado.split("-").reverse().join("/");
-
-    const titulo =
-      tipoAtestado === "comparecimento"
-        ? "DECLARAÇÃO DE COMPARECIMENTO"
-        : "MINUTA DE ATESTADO DE AFASTAMENTO";
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(20);
-    doc.text("ProFlex", margem, 25);
-
-    doc.setFontSize(14);
-    doc.text(titulo, margem, 45);
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(11);
-
-    const texto =
-      tipoAtestado === "comparecimento"
-        ? `Rascunho de declaração de comparecimento de ${paciente.nome}, referente ao atendimento em ${data}.`
-        : `Minuta referente ao paciente ${paciente.nome}, com atendimento em ${data}. A necessidade e o período de afastamento dependem de avaliação profissional.`;
-
-    doc.text(doc.splitTextToSize(texto, largura), margem, 65);
-
-    let y = 100;
-
-    if (observacoesAtestado.trim()) {
-      doc.setFont("helvetica", "bold");
-      doc.text("Observações:", margem, y);
-      y += 10;
-
-      doc.setFont("helvetica", "normal");
-      const linhas = doc.splitTextToSize(observacoesAtestado, largura);
-      const limite = doc.internal.pageSize.getHeight() - 50;
-
-      linhas.forEach((linha) => {
-        if (y > limite) {
-          doc.addPage();
-          y = 25;
-        }
-        doc.text(linha, margem, y);
-        y += 7;
-      });
-    }
-
-    const altura = doc.internal.pageSize.getHeight();
-
-    doc.setFontSize(9);
-    doc.text(
-      "RASCUNHO - requer revisão e assinatura de profissional habilitado.",
-      margem,
-      altura - 20,
-    );
-
-    window.open(doc.output("bloburl"), "_blank");
+    if (!paciente || !perfilProntoPF || !dataAtestado) return;
+    const tipo = tipoAtestado === "comparecimento" ? "Declaração de comparecimento" : "Atestado de afastamento";
+    const texto = tipoAtestado === "comparecimento" ? "Minuta de declaração de comparecimento referente ao atendimento informado." : "Minuta de atestado referente ao atendimento informado. O afastamento depende de avaliação profissional.";
+    const doc = montarDocumentoPF(tipo, texto + (observacoesAtestado.trim() ? "\n\n" + observacoesAtestado.trim() : ""), editorAtualPF.destinatario, dataAtestado);
+    void guardarPdfDocPF(doc, tipo, true);
   };
 
   const gerarReceitaPDF = () => {
-    if (!paciente) return;
-
-    const doc = new jsPDF();
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(20);
-    doc.text("ProFlex", 20, 25);
-
-    doc.setFontSize(15);
-    doc.text("RECEITA - RASCUNHO", 20, 45);
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(11);
-
-    doc.text(`Paciente: ${paciente.nome}`, 20, 65);
-    doc.text(`Data: ${new Date().toLocaleDateString("pt-BR")}`, 20, 75);
-
-    doc.text("Prescrição:", 20, 100);
-    doc.line(20, 120, 190, 120);
-    doc.line(20, 135, 190, 135);
-    doc.line(20, 150, 190, 150);
-
-    doc.text("________________________________", 20, 245);
-    doc.text("Profissional responsável", 20, 255);
-
-    doc.setFontSize(9);
-    doc.text("RASCUNHO - requer validação e assinatura profissional.", 20, 280);
-
-    window.open(doc.output("bloburl"), "_blank");
+    if (!paciente || !perfilProntoPF || !editorAtualPF.texto.trim()) return;
+    const doc = montarDocumentoPF("Receita", editorAtualPF.texto.trim());
+    void guardarPdfDocPF(doc, "Receita", false);
   };
 
   // CONTINUA NA PARTE 2, SEM FECHAR O COMPONENTE AQUI.
@@ -1216,17 +1363,35 @@ export default function Prontuario() {
   const totalConsultas =
     consultas.length + (avaliacaoInicialConcluida && avaliacaoInicial ? 1 : 0);
 
-  const fotosClinicas = consultas.flatMap((consulta, index) =>
+  const fotosClinicasLegadas = consultas.flatMap((consulta, index) =>
     (consulta.fotos || []).map((foto, fotoIndex) => ({
       id: `${consulta.id || index}-${fotoIndex}`,
       url:
         typeof foto === "string"
           ? foto
           : foto?.url || foto?.downloadURL || foto?.src || "",
-      consulta: consulta.numero || index + 1,
+      consulta: `Consulta ${consulta.numero || index + 1}`,
       data: consulta.dataISO || "Sem data",
     })),
   );
+
+  const fotosClinicas = [
+    ...fotosClinicasLegadas,
+    ...fotosCloud.map((foto) => {
+      const consultaRelacionada = consultas.find((consulta) => consulta.id === foto.consultaId);
+      return {
+        id: foto.id,
+        url: foto.url || "",
+        consulta: foto.consultaId
+          ? consultaRelacionada?.numero
+            ? `Consulta ${consultaRelacionada.numero}`
+            : "Consulta vinculada"
+          : "Avaliação inicial",
+        data: foto.dataExame || "Sem data",
+        tipoExame: foto.tipoExame || "Fotografia clínica",
+      };
+    }),
+  ];
 
   const selecionarAba = (chave) => {
     setAba(chave);
@@ -1484,18 +1649,29 @@ export default function Prontuario() {
                       <div className="pfp-count">{totalConsultas}</div>
                     </div>
 
-                    <div className="pfp-stat pfp-span-3">
+                    </div>
+                  <div className="pfp-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", marginTop: 12 }}>
+                    <div className="pfp-stat" style={{ minWidth: 0 }}>
                       <div className="pfp-stat-label">
                         <Icon name="pin" size={17} />
                         Endereço
                       </div>
-
-                      <div className="pfp-stat-value">
+                      <div className="pfp-stat-value" style={{ overflowWrap: "anywhere" }}>
                         {paciente.endereco || "Não informado"}
                       </div>
                     </div>
+                    <div className="pfp-stat">
+                      <div className="pfp-stat-label">
+                        <Icon name="file" size={17} />
+                        Exames registrados
+                      </div>
+                      <div className="pfp-count">{contagemResumoPF("exames")}</div>
+                    </div>
                   </div>
 
+                  {resumoAnexosPF?.id === resumoPacienteIdPF && resumoAnexosPF?.estado === "erro" && (
+                    <p className="pfp-muted" role="status">Não foi possível consultar a quantidade de anexos. Atualize a página para tentar novamente.</p>
+                  )}
                   <div className="pfp-divider" />
 
                   <div className="pfp-grid">
@@ -1510,7 +1686,7 @@ export default function Prontuario() {
                     <div className="pfp-stat">
                       <div className="pfp-stat-label">Fotos clínicas</div>
 
-                      <div className="pfp-count">{fotosClinicas.length}</div>
+                      <div className="pfp-count">{contagemResumoPF("fotos")}</div>
                     </div>
 
                     <div className="pfp-stat">
@@ -1790,11 +1966,17 @@ export default function Prontuario() {
                     Fotografias vinculadas aos atendimentos deste paciente.
                   </p>
 
-                  {!fotosClinicas.length ? (
+                  {carregandoFotosCloud && (
+                    <p className="pfp-muted" role="status">A carregar fotografias clínicas...</p>
+                  )}
+                  {erroFotosCloud && (
+                    <p className="text-danger" role="alert">{erroFotosCloud}</p>
+                  )}
+                {!carregandoFotosCloud && !erroFotosCloud && !fotosClinicas.length ? (
                     <p className="pfp-muted">
                       Nenhuma fotografia clínica registrada.
                     </p>
-                  ) : (
+                  ) : fotosClinicas.length ? (
                     <div className="pfp-photo-grid">
                       {fotosClinicas.map((foto) => (
                         <div
@@ -1823,14 +2005,14 @@ export default function Prontuario() {
                               marginTop: 10,
                             }}
                           >
-                            Consulta {foto.consulta}
-                            <br />
-                            {foto.data}
+                            <strong>{foto.consulta}</strong>
+                            {foto.tipoExame && <div>{foto.tipoExame}</div>}
+                            <div>{formatarDataBR(foto.data)}</div>
                           </div>
                         </div>
                       ))}
                     </div>
-                  )}
+               ) : null}
                 </section>
               )}
 
@@ -1862,7 +2044,7 @@ export default function Prontuario() {
 
                       <p>Resumo da avaliação e da evolução do paciente.</p>
 
-                      <button type="button" onClick={gerarRelatorioClinicoPDF}>
+                      <button type="button" disabled={ocupadoDocPF || !perfilProntoPF} onClick={gerarRelatorioClinicoPDF}>
                         Gerar relatório
                       </button>
                     </div>
@@ -1876,7 +2058,7 @@ export default function Prontuario() {
 
                       <button
                         type="button"
-                        onClick={() => setMostrarAtestado(true)}
+                        disabled={ocupadoDocPF || !perfilProntoPF} onClick={() => { editarDocPF({destinatario:""}); setMostrarAtestado(true); }}
                       >
                         Gerar atestado
                       </button>
@@ -1889,11 +2071,73 @@ export default function Prontuario() {
 
                       <p>Espaço para documentos de prescrição autorizados.</p>
 
-                      <button type="button" onClick={gerarReceitaPDF}>
+                      <button type="button" disabled={ocupadoDocPF} onClick={()=>editarDocPF({receita:true})}>
                         Gerar receita
                       </button>
                     </div>
                   </div>
+
+
+                  <details className="pfp-record" style={{marginTop: 16}}>
+                    <summary style={{cursor:"pointer",fontWeight:700}}>Dados profissionais para documentos</summary>
+                    <p className="pfp-muted mt-2">Configuração única desta conta, utilizada nos novos PDFs de todos os pacientes. O registro informado não é uma validação de habilitação profissional.</p>
+                    {!perfilAtualPF ? <p role="status">{perfilDocPF.erro || "Carregando dados profissionais..."} {perfilDocPF.erro && <button type="button" className="pfp-secondary" onClick={() => setVersaoPerfilPF(v=>v+1)}>Tentar novamente</button>}</p> : <>
+                      <div className="row g-2">
+                        {camposPerfilPF.map(([rotulo,chave,max]) => <label key={chave} className="col-md-6 form-label">{rotulo}<input className="form-control" maxLength={max} disabled={salvandoPerfilPF || ocupadoDocPF} value={perfilAtualPF[chave] || ""} onChange={e => setPerfilDocPF(prev=>({...prev, dados:{...prev.dados,[chave]:e.target.value}, erro:"",aviso:""}))}/></label>)}
+                      </div>
+                      <button type="button" className="pfp-primary mt-2" disabled={salvandoPerfilPF || ocupadoDocPF || !perfilAtualPF.nome.trim() || !perfilAtualPF.registro.trim()} onClick={gravarPerfilPF}>{salvandoPerfilPF ? "Salvando..." : "Salvar dados profissionais"}</button>
+                      {perfilDocPF.erro && <p className="text-danger" role="alert">{perfilDocPF.erro}</p>}
+                      {perfilDocPF.aviso && <p className="text-success" role="status">{perfilDocPF.aviso}</p>}
+                    </>}
+                  </details>
+                  {!perfilProntoPF && <p className="pfp-muted" role="status">Preencha e salve os dados profissionais acima para gerar documentos.</p>}
+                  {editorAtualPF.receita && <div className="pfp-record mt-3">
+                    <h3>Nova receita — rascunho</h3>
+                    <label className="form-label w-100">Texto da receita<textarea className="form-control" rows={5} maxLength={12000} disabled={ocupadoDocPF} value={editorAtualPF.texto} onChange={e=>editarDocPF({texto:e.target.value})}/></label>
+                    <div className="d-flex gap-2 flex-wrap">
+                      <button type="button" className="pfp-primary" disabled={ocupadoDocPF || !perfilProntoPF || !editorAtualPF.texto.trim()} onClick={gerarReceitaPDF}>Gerar e salvar PDF</button>
+                      <button type="button" className="pfp-secondary" disabled={ocupadoDocPF} onClick={()=>editarDocPF({receita:false})}>Fechar</button>
+                    </div>
+                  </div>}
+
+                  <div className="pfp-divider" />
+                  <h3 className="pfp-section-title" style={{fontSize: 20}}>Histórico de documentos</h3>
+                  <p className="pfp-section-subtitle">Consulte os PDFs originais gerados para este paciente. Rascunhos requerem revisão e assinatura profissional.</p>
+                  {operacaoDocPF?.pacienteId === idDocPF && <p className="pfp-muted" role="status">{operacaoDocPF.texto}</p>}
+                  {mensagemDocPF?.pacienteId === idDocPF && <p role={mensagemDocPF.erro ? "alert" : "status"} className={mensagemDocPF.erro ? "text-danger" : "text-success"}>{mensagemDocPF.texto}</p>}
+                  {erroDocPF ? (
+                    <div className="pfp-record" role="alert">{erroDocPF} <button type="button" className="pfp-secondary" disabled={ocupadoDocPF} onClick={() => setVersaoDocPF(v => v + 1)}>Tentar novamente</button></div>
+                  ) : listaDocPF === null ? (
+                    <p className="pfp-muted" role="status">Carregando documentos...</p>
+                  ) : listaDocPF.length === 0 ? (
+                    <p className="pfp-muted">Nenhum documento registrado.</p>
+                  ) : listaDocPF.map(item => (
+                    <div className="pfp-record" key={item.id}>
+                      <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                        <div style={{minWidth: 0}}>
+                          <strong>{item.tipo}</strong>
+                          <div className="pfp-muted">Gerado em {dataDocPF(item.criadoEm)}</div>
+                          <div className="pfp-muted" style={{overflowWrap: "anywhere"}}>Conta responsável: {item.autor}</div>
+                          <div className={item.status === "cancelado" ? "text-danger" : "pfp-muted"}>{item.status === "cancelado" ? "Cancelado" : "Rascunho"}</div>
+                        </div>
+                        <div className="d-flex flex-wrap gap-2">
+                          <button type="button" className="pfp-secondary" disabled={ocupadoDocPF} onClick={() => consultarDocPF(item)}>Visualizar PDF</button>
+                          {item.status !== "cancelado" && <button type="button" className="btn btn-outline-danger" disabled={ocupadoDocPF} onClick={() => cancelarDocPF(item)}>Cancelar documento</button>}
+                        </div>
+                      </div>
+                      {item.status === "cancelado" && <div className="pfp-muted mt-2" style={{overflowWrap: "anywhere"}}>Cancelado em {dataDocPF(item.canceladoEm)} por {item.canceladoPor}. Motivo: {item.motivoCancelamento}</div>}
+                    </div>
+                  ))}
+
+                  {historicoLegadoPF.length > 0 && <div className="mt-3">
+                    <h3 className="pfp-section-title" style={{fontSize:18}}>Registros anteriores</h3>
+                    <p className="pfp-muted">Textos guardados pela versão antiga. O PDF original não está disponível nesta lista.</p>
+                    {historicoLegadoPF.map((item,i)=><details key={`${item.tipo}-${item.id || i}`} className="pfp-record">
+                      <summary style={{cursor:"pointer"}}>{item.tipo} · {dataDocPF(item.createdAt)}</summary>
+                      {item.para && <p>Destinatário: {item.para}</p>}
+                      <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{item.texto || "Sem texto registrado."}</p>
+                    </details>)}
+                  </div>}
                 </section>
               )}
             </main>
@@ -2058,6 +2302,8 @@ export default function Prontuario() {
                   <option value="afastamento">Atestado de afastamento</option>
                 </select>
 
+                <label htmlFor="pfp-destinatario-atestado">Destinatário (opcional)</label>
+                <input id="pfp-destinatario-atestado" maxLength={200} disabled={ocupadoDocPF} value={editorAtualPF.destinatario} onChange={e=>editarDocPF({destinatario:e.target.value})}/>
                 <label htmlFor="pfp-observacoes-atestado">Observações</label>
 
                 <textarea
@@ -2082,11 +2328,13 @@ export default function Prontuario() {
                   <button
                     type="button"
                     className="pfp-primary"
-                    disabled={!dataAtestado}
+                    disabled={!dataAtestado || ocupadoDocPF || !perfilProntoPF}
                     onClick={gerarAtestadoPDF}
                   >
                     Gerar PDF
                   </button>
+                  {operacaoDocPF?.pacienteId === idDocPF && <small role="status">{operacaoDocPF.texto}</small>}
+                  {mensagemDocPF?.pacienteId === idDocPF && mensagemDocPF.erro && <small role="alert" className="text-danger">{mensagemDocPF.texto}</small>}
                 </div>
               </div>
             </div>

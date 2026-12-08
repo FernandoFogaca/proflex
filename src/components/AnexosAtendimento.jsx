@@ -26,7 +26,7 @@ function criarAnexo(arquivo, categoria) {
   };
 }
 
-export default function AnexosAtendimento({ value = [], onChange, disabled = false }) {
+export default function AnexosAtendimento({ value = [], onChange, disabled = false, onSave, saveStatus = null, saveProgress = null }) {
   const exameInput = useRef(null);
   const fotoInput = useRef(null);
   const [cameraAberta, setCameraAberta] = useState(false);
@@ -119,10 +119,29 @@ export default function AnexosAtendimento({ value = [], onChange, disabled = fal
             ))}
           </div>
         )}
-        <p className="text-muted small mb-0 mt-2">
-          Os anexos só serão enviados ao guardar o atendimento, com a API de exames configurada.
-          Não utilize fotografias ou documentos reais antes dos testes de privacidade.
-        </p>
+        {onSave ? (
+          <div className="mt-3">
+            {value.length > 0 && (
+              <button type="button" className="btn btn-primary" disabled={disabled} onClick={onSave}>
+                {disabled ? "Salvando anexos..." : "Salvar anexos"}
+              </button>
+            )}
+            {saveProgress && saveProgress.total > 0 && (
+              <div className="mt-2" role="status" aria-live="polite">
+                <small className="text-muted">Processando {saveProgress.concluidos} de {saveProgress.total} anexo(s)...</small>
+                <progress className="w-100" value={saveProgress.concluidos} max={saveProgress.total} />
+              </div>
+            )}
+            {saveStatus && (
+              <div className={`alert ${saveStatus.erro ? "alert-danger" : "alert-success"} mt-2 mb-0`} role={saveStatus.erro ? "alert" : "status"}>
+                {saveStatus.texto}
+              </div>
+            )}
+            <p className="text-muted small mt-2 mb-0">Salvar anexos guarda os arquivos no prontuário sem finalizar a avaliação.</p>
+          </div>
+        ) : (
+          <p className="text-muted small mb-0 mt-2">Os anexos serão guardados junto com o atendimento.</p>
+        )}
       </div>
     </div>
   );

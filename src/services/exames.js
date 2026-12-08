@@ -47,9 +47,27 @@ async function verificarAssinatura(arquivo) {
   }
 }
 
+// Medicao local: apenas etapa, duracao e sucesso; nunca dados clinicos ou tokens.
+async function medirExames(etapa, tarefa) {
+  const inicio = performance.now();
+  let sucesso = false;
+  try {
+    const resultado = await tarefa();
+    sucesso = true;
+    return resultado;
+  } finally {
+    if (import.meta.env.DEV) console.info("[PROFLEX-TEMPO]", etapa, Math.round(performance.now() - inicio) + " ms", sucesso ? "OK" : "FALHA");
+  }
+}
+
 async function chamarApi(caminho, dados) {
+  const etapa = caminho.endsWith("assinar-upload") ? "autorizar" : (dados.acao || "api");
+  return medirExames(etapa, () => executarApi(caminho, dados));
+}
+
+async function executarApi(caminho, dados) {
   const usuario = usuarioAutenticado();
-  const token = await usuario.getIdToken();
+  const token = await medirExames("token Firebase", () => usuario.getIdToken());
   const resposta = await fetch(caminho, {
     method: "POST",
     cache: "no-store",
@@ -70,10 +88,21 @@ async function chamarApi(caminho, dados) {
   return resultado;
 }
 
-export async function listarExames(pacienteId) {
+export async function contarAnexosPaciente(pacienteId) {
+  const paciente = pacienteValido(pacienteId);
+  const dados = await chamarApi("/api/exames/arquivo", {
+    acao: "contar-anexos", pacienteId: paciente,
+  });
+  if (![dados.fotos, dados.exames].every(n => Number.isSafeInteger(n) && n >= 0)) {
+    throw new Error("Contagem de anexos indisponível.");
+  }
+  return { fotos: dados.fotos, exames: dados.exames };
+}
+
+export async function listarExames(pacienteId, { incluirFotos = false } = {}) {
   const paciente = pacienteValido(pacienteId);
   const resultado = await chamarApi("/api/exames/arquivo", {
-    acao: "listar", pacienteId: paciente,
+    acao: "listar", pacienteId: paciente, incluirFotos,
   });
   return Array.isArray(resultado.exames) ? resultado.exames : [];
 }
@@ -105,10 +134,14 @@ export async function salvarExame(pacienteId, dados) {
   await verificarAssinatura(arquivo);
 
   const tipoExame = String(dados.tipoExame || "").trim();
+  const categoria = String(dados.categoria || "exame");
   const dataExame = String(dados.dataExame || "");
   const origem = String(dados.origem || "").trim();
   const observacoes = String(dados.observacoes || "").trim();
   const consultaId = String(dados.consultaId || "");
+  if (!["exame", "foto_clinica", "documento"].includes(categoria)) throw new Error("Categoria de anexo inválida.");
+  if (categoria === "documento" && arquivo.type !== "application/pdf") throw new Error("O documento deve ser PDF.");
+  if (categoria === "foto_clinica" && !arquivo.type.startsWith("image/")) throw new Error("A fotografia clínica deve ser uma imagem.");
   if (!tipoExame || tipoExame.length > 100) throw new Error("Informe o tipo de exame.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dataExame)) throw new Error("Informe a data do exame.");
   if (origem.length > 150 || observacoes.length > 2000) throw new Error("Dados do exame muito extensos.");
@@ -129,10 +162,10 @@ export async function salvarExame(pacienteId, dados) {
     form.append(chave, String(valor));
   }
 
-  const resposta = await fetch(
+  const resposta = await medirExames("upload Cloudinary", () => fetch(
     `https://api.cloudinary.com/v1_1/${encodeURIComponent(assinatura.cloudName)}/${assinatura.resourceType}/upload`,
     { method: "POST", body: form }
-  );
+  ));
   const retorno = await resposta.json().catch(() => ({}));
   if (!resposta.ok) {
     throw new Error(retorno.error?.message || "Falha ao enviar exame ao armazenamento.");
@@ -147,7 +180,7 @@ export async function salvarExame(pacienteId, dados) {
     acao: "confirmar", pacienteId: paciente,
     publicId: retorno.public_id,
     resourceType: retorno.resource_type,
-    tipoExame, dataExame, origem, observacoes, consultaId,
+    categoria, tipoExame, dataExame, origem, observacoes, consultaId,
     nomeArquivo: arquivo.name.slice(0, 180),
   });
   return finalizado.id;
@@ -193,4 +226,40 @@ export async function vincularExame(pacienteId, exameId, consultaId) {
     acao: "vincular", pacienteId: paciente,
     exameId: exame, consultaId: consulta,
   });
+}
+
+
+// Documentos emitidos: acesso pela mesma API autenticada, separado dos exames.
+export async function guardarDocumentoClinicoPF(pacienteId, blob, tipo) {
+  const agora = new Date();
+  const data = [agora.getFullYear(), String(agora.getMonth()+1).padStart(2,"0"), String(agora.getDate()).padStart(2,"0")].join("-");
+  const arquivo = new File([blob], `documento-${Date.now()}.pdf`, { type: "application/pdf" });
+  return salvarExame(pacienteId, { arquivo, categoria: "documento", tipoExame: tipo,
+    dataExame: data, origem: "Documentos do prontuário", observacoes: "", consultaId: "" });
+}
+export async function listarDocumentosClinicosPF(pacienteId) {
+  const dados = await chamarApi("/api/exames/arquivo", { acao: "listar-documentos", pacienteId: pacienteValido(pacienteId) });
+  if (!Array.isArray(dados.documentos)) throw new Error("Histórico indisponível.");
+  return dados.documentos;
+}
+export async function abrirDocumentoClinicoPF(pacienteId, exameId) {
+  if (!ID_VALIDO.test(String(exameId || ""))) throw new Error("Documento inválido.");
+  const dados = await chamarApi("/api/exames/arquivo", { acao: "abrir-documento", pacienteId: pacienteValido(pacienteId), exameId });
+  if (typeof dados.url !== "string" || !dados.url.startsWith("https://api.cloudinary.com/")) throw new Error("Endereço inválido.");
+  return dados.url;
+}
+export async function cancelarDocumentoClinicoPF(pacienteId, exameId, motivo) {
+  if (!ID_VALIDO.test(String(exameId || ""))) throw new Error("Documento inválido.");
+  return chamarApi("/api/exames/arquivo", { acao: "cancelar-documento", pacienteId: pacienteValido(pacienteId), exameId, motivo });
+}
+
+export async function lerPerfilDocumentosPF() {
+  const dados = await chamarApi("/api/exames/arquivo", { acao: "ler-perfil-documentos" });
+  if (!dados.perfil) throw new Error("Perfil indisponível.");
+  return dados.perfil;
+}
+export async function salvarPerfilDocumentosPF(perfil) {
+  const dados = await chamarApi("/api/exames/arquivo", { acao: "salvar-perfil-documentos", perfil });
+  if (!dados.perfil) throw new Error("Perfil não confirmado.");
+  return dados.perfil;
 }

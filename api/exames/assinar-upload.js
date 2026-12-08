@@ -27,6 +27,7 @@ function firebaseAdmin() {
 }
 
 export default async function handler(req, res) {
+  let etapaDiagnostico = "inicio";
   res.setHeader("Cache-Control", "no-store");
 
   if (req.method !== "POST") {
@@ -47,8 +48,10 @@ export default async function handler(req, res) {
 
     const token = authorization.slice(7).trim();
 
+    etapaDiagnostico = "firebase-init";
     const app = firebaseAdmin();
 
+    etapaDiagnostico = "firebase-token";
     const usuario = await getAuth(app).verifyIdToken(
       token,
       true
@@ -85,6 +88,7 @@ export default async function handler(req, res) {
       });
     }
 
+    etapaDiagnostico = "firestore-paciente";
     const paciente = await getFirestore(app)
       .collection("usuarios")
       .doc(usuario.uid)
@@ -104,6 +108,7 @@ export default async function handler(req, res) {
       CLOUDINARY_API_SECRET,
     } = process.env;
 
+    etapaDiagnostico = "cloudinary-config";
     if (
       !CLOUDINARY_CLOUD_NAME ||
       !CLOUDINARY_API_KEY ||
@@ -128,6 +133,7 @@ const parametros = {
     nomeArquivo +
     (resourceType === "raw" ? ".pdf" : ""),
 
+  asset_folder: "proflex-exames",
   type: "authenticated",
   overwrite: "false",
 
@@ -137,6 +143,7 @@ const parametros = {
       : "jpg,jpeg,png",
 };
 
+    etapaDiagnostico = "cloudinary-assinatura";
     const signature = cloudinary.utils.api_sign_request(
       parametros,
       CLOUDINARY_API_SECRET
@@ -151,9 +158,27 @@ const parametros = {
     });
 
   } catch (erro) {
+    const mensagemDiag = String(erro?.message || erro?.error?.message || "");
+    const codigoDiag = String(erro?.code || erro?.http_code || "sem-codigo");
+    console.error("[PROFLEX-DIAG-V2] " + JSON.stringify({
+      api: "assinar-upload.js",
+      etapa: etapaDiagnostico,
+      codigo: /^[a-zA-Z0-9_/-]{1,60}$/.test(codigoDiag) ? codigoDiag : "outro",
+      firebase: Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON),
+      cloudName: Boolean(process.env.CLOUDINARY_CLOUD_NAME),
+      apiKey: Boolean(process.env.CLOUDINARY_API_KEY),
+      apiSecret: Boolean(process.env.CLOUDINARY_API_SECRET),
+      configuracaoAusente: /n[aã]o configurado|missing.*(key|secret)/i.test(mensagemDiag),
+      permissao: /permission|denied|forbidden/i.test(mensagemDiag),
+      credencial: /credential|invalid_grant|private key|unauthorized/i.test(mensagemDiag),
+      projeto: /project.?id|project id/i.test(mensagemDiag),
+      indice: /index|failed.precondition/i.test(mensagemDiag),
+      rede: /network|timeout|ENOTFOUND|ECONN|unavailable/i.test(mensagemDiag)
+    }));
+
     const codigo = erro?.code || "";
 
-    if (codigo.startsWith("auth/")) {
+    if (String(codigo).startsWith("auth/")) {
       return res.status(401).json({
         erro: "Sessão inválida ou expirada.",
       });

@@ -626,15 +626,9 @@ transaction.update(pacienteRef, {
       conduta = "",
     },
   ) {
-    const cliente = clients.find((c) => c.id === idCliente);
-
-    if (!cliente) {
-      throw new Error("Paciente não encontrado.");
-    }
-
     const nova = {
       id: novoId("con"),
-      numero: proximoNumeroConsulta(cliente),
+      numero: "",
       dataISO,
       hora,
       texto,

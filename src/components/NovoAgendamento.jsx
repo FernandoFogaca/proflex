@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { jsPDF } from "jspdf";
 import { useApp } from "../context/AppContext.jsx";
@@ -801,6 +801,10 @@ export default function NovoAgendamento() {
 
 
   const [anexosClinicos, setAnexosClinicos] = useState([]);
+  const envioAvaliacaoRef = useRef(null);
+  const bloqueioAvaliacaoRef = useRef(false);
+  const [avisoAnexosAqui, setAvisoAnexosAqui] = useState(null);
+  const [progressoAnexosAqui, setProgressoAnexosAqui] = useState(null);
 
   const [tema, setTema] = useState(() => {
     try {
@@ -1361,6 +1365,14 @@ export default function NovoAgendamento() {
     }));
   };
 
+  // PF_AVALIACAO_NO_HISTORICO: apresentação apenas, sem gravar consulta duplicada.
+  const mostrarAvaliacaoInicialHistoricoPF = Boolean(
+    clienteExistente?.avaliacaoInicialConcluida &&
+    !consultas.some(c => Number(c.numero) === 1 || c.id === "avaliacao-inicial")
+  );
+  const avaliacaoHistoricoPF = clienteExistente?.avaliacaoInicial || {};
+  const totalHistoricoPF = consultas.length + (mostrarAvaliacaoInicialHistoricoPF ? 1 : 0);
+
   const selecionarTudo = (marcar) => {
     setSel(marcar ? consultas.map((consulta) => consulta.id) : []);
   };
@@ -1537,8 +1549,96 @@ export default function NovoAgendamento() {
     }
   };
 
+  // Lotes de dois: reduz a espera sem enviar todos os arquivos ao mesmo tempo.
+  const enviarAnexosAvaliacao = async (contexto) => {
+    const itens = [...anexosClinicos];
+    const pendentes = [];
+    let enviados = 0;
+    let concluidos = 0;
+    let primeiraFalha = "";
+    setProgressoAnexosAqui({ concluidos, total: itens.length });
+    try {
+      for (let i = 0; i < itens.length; i += 2) {
+        const lote = itens.slice(i, i + 2);
+        const resultados = await Promise.allSettled(lote.map(async (item) => {
+          await salvarExame(contexto.pacienteId, {
+            arquivo: item.arquivo,
+            categoria: item.categoria,
+            tipoExame: item.tipoExame.trim() ||
+              (item.categoria === "foto_clinica" ? "Fotografia clínica" : "Exame clínico"),
+            dataExame: item.dataExame,
+            origem: (item.origem || "").trim() || "Avaliação inicial",
+            observacoes: "",
+            consultaId: contexto.consultaId,
+          });
+        }));
+        resultados.forEach((resultado, indice) => {
+          if (resultado.status === "fulfilled") {
+            enviados += 1;
+          } else {
+            pendentes.push(lote[indice]);
+            if (!primeiraFalha) primeiraFalha = resultado.reason?.message || "Erro de envio.";
+          }
+        });
+        concluidos += lote.length;
+        setProgressoAnexosAqui({ concluidos, total: itens.length });
+      }
+      setAnexosClinicos(pendentes);
+      return { enviados, pendentes, primeiraFalha };
+    } finally {
+      setProgressoAnexosAqui(null);
+    }
+  };
+
+  const salvarAnexosAqui = async () => {
+    // O cadastro ja existe: os arquivos pertencem a avaliacao inicial,
+    // sem criar consulta, alterar o formulario ou navegar para outra tela.
+    if (!editandoPeloProntuario || !clienteExistente?.id || !anexosClinicos.length || bloqueioAvaliacaoRef.current) return;
+    const contexto = envioAvaliacaoRef.current || {
+      pacienteId: clienteExistente.id,
+      consultaId: "avaliacao-inicial",
+    };
+    if (contexto.pacienteId !== clienteExistente.id) return;
+    bloqueioAvaliacaoRef.current = true;
+    setSalvandoAgendamento(true);
+    setAvisoAnexosAqui(null);
+    try {
+      const { enviados, pendentes, primeiraFalha } = await enviarAnexosAvaliacao(contexto);
+      setAvisoAnexosAqui({
+        erro: pendentes.length > 0,
+        texto: pendentes.length
+          ? `${enviados} anexo(s) guardado(s); ${pendentes.length} pendente(s). ${primeiraFalha} Tente novamente apenas os pendentes.`
+          : `${enviados} anexo(s) guardado(s) no prontuário. Continue a avaliação normalmente.`,
+      });
+    } catch (erro) {
+      setAvisoAnexosAqui({ erro: true, texto: erro?.message || "Não foi possível guardar os anexos." });
+    } finally {
+      bloqueioAvaliacaoRef.current = false;
+      setSalvandoAgendamento(false);
+    }
+  };
+
+  const concluirAnexosAvaliacao = async (contexto) => {
+    const { enviados, pendentes, primeiraFalha } = await enviarAnexosAvaliacao(contexto);
+    if (pendentes.length) {
+      alert(`Avaliação guardada. ${enviados} anexo(s) enviado(s); ${pendentes.length} pendente(s).\n${primeiraFalha}\nMantenha esta tela aberta e clique em Guardar novamente para enviar apenas os pendentes.`);
+      return;
+    }
+    envioAvaliacaoRef.current = null;
+    alert(enviados ? `Atendimento guardado e ${enviados} anexo(s) enviado(s).` : "Atendimento guardado!");
+    navigate(contexto.destino);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (bloqueioAvaliacaoRef.current) return;
+    bloqueioAvaliacaoRef.current = true;
+    setSalvandoAgendamento(true);
+    try {
+      if (envioAvaliacaoRef.current) {
+        await concluirAnexosAvaliacao(envioAvaliacaoRef.current);
+        return;
+      }
 
     if (clienteExistente?.avaliacaoInicialConcluida && !editandoPeloProntuario) {
       alert("Este paciente já concluiu a avaliação inicial. Para marcar um horário, use Agendar; para atender, use Nova consulta.");
@@ -1698,12 +1798,13 @@ if (tipo === "completo" && nascimentoISO === null) {
       evolucaoAtual.trim() ||
       condutaAtual.trim();
 
+    let consultaCriada = null;
     if (temDadosConsulta && !editandoPeloProntuario) {
       const dataISO = data || new Date().toISOString().slice(0, 10);
 
       const horaOK = hora || new Date().toTimeString().slice(0, 5);
 
-      await addConsulta(cliente.id, {
+      consultaCriada = await addConsulta(cliente.id, {
         dataISO,
         hora: horaOK,
         texto: resumoExtras,
@@ -1730,41 +1831,18 @@ if (tipo === "completo" && nascimentoISO === null) {
       });
     }
 
-    // Atribuir cada anexo ao paciente sem modificar a lógica de consultas.
-    // Fotos clínicas serão separadas por categoria na aba Fotos na próxima etapa.
-    if (tipo === "completo" && anexosClinicos.length) {
-      const resultados = await Promise.allSettled(
-        anexosClinicos.map((item) => salvarExame(cliente.id, {
-          arquivo: item.arquivo,
-          tipoExame: item.tipoExame.trim() ||
-            (item.categoria === "foto_clinica" ? "Fotografia clínica" : "Exame clínico"),
-          dataExame: item.dataExame,
-          origem: item.categoria === "foto_clinica" ? "Fotografia clínica" :
-            (item.origem.trim() || "Avaliação inicial"),
-          observacoes: "",
-          consultaId: "",
-        })),
-      );
-      const enviados = resultados.filter((r) => r.status === "fulfilled").length;
-      const falhas = resultados.filter((r) => r.status === "rejected");
-      if (falhas.length) {
-        console.warn("Anexos pendentes:", falhas.map((f) => f.reason?.message));
-        alert(
-          `Cadastro guardado, mas ${falhas.length} de ${anexosClinicos.length} anexo(s) NÃO foram enviados.\n` +
-          `${enviados} arquivo(s) enviado(s). Guarde os originais.\n` +
-          `Não volte a guardar a avaliação só para tentar o envio. Use Prontuário > Exames depois de configurar a API.`,
-        );
-      } else {
-        alert(`Cadastro guardado e ${enviados} anexo(s) enviado(s).`);
-      }
-    } else {
-      alert("Cadastro guardado!");
-    }
-
-    if (editandoPeloProntuario) {
-      navigate(`/prontuario?clienteId=${cliente.id}`);
-    } else {
-      navigate("/agenda");
+    const contextoAnexos = {
+      pacienteId: cliente.id,
+      consultaId: consultaCriada?.id || "avaliacao-inicial",
+      destino: editandoPeloProntuario ? `/prontuario?clienteId=${cliente.id}` : "/agenda",
+    };
+    envioAvaliacaoRef.current = contextoAnexos;
+    await concluirAnexosAvaliacao(contextoAnexos);
+    } catch (erro) {
+      alert("Não foi possível concluir o atendimento. Confira se o cadastro ou a consulta já foi guardado antes de repetir. " + (erro?.message || ""));
+    } finally {
+      bloqueioAvaliacaoRef.current = false;
+      setSalvandoAgendamento(false);
     }
   };
 
@@ -2614,7 +2692,14 @@ if (tipo === "completo" && nascimentoISO === null) {
                     alterar={setObservacoes}
                   />
                   {tipo !== "rapido" && (
-                    <AnexosAtendimento value={anexosClinicos} onChange={setAnexosClinicos} />
+                    <AnexosAtendimento
+                      value={anexosClinicos}
+                      onChange={(itens) => { setAnexosClinicos(itens); setAvisoAnexosAqui(null); }}
+                      disabled={salvandoAgendamento}
+                      onSave={editandoPeloProntuario && clienteExistente?.id ? salvarAnexosAqui : undefined}
+                      saveStatus={avisoAnexosAqui}
+                      saveProgress={progressoAnexosAqui}
+                    />
                   )}
                 </>
               )}
@@ -2716,7 +2801,7 @@ if (tipo === "completo" && nascimentoISO === null) {
                     </div>
                   </div>
 
-                  {clienteExistente && consultas.length > 0 && (
+                  {clienteExistente && totalHistoricoPF > 0 && (
                     <div className="col-12 mt-4">
                       <SectionHeader
                         number="6"
@@ -2725,7 +2810,7 @@ if (tipo === "completo" && nascimentoISO === null) {
                       />
 
                       <div className="proflex-history-toolbar mb-3">
-                        <h5>Consultas ({consultas.length})</h5>
+                        <h5>Consultas ({totalHistoricoPF})</h5>
 
                         <div className="proflex-history-actions">
                           <label className="d-flex align-items-center gap-2">
@@ -2739,7 +2824,7 @@ if (tipo === "completo" && nascimentoISO === null) {
                               }
                               onChange={(e) => selecionarTudo(e.target.checked)}
                             />
-                            Selecionar tudo
+                            Selecionar consultas
                           </label>
 
                           <button
@@ -2788,42 +2873,77 @@ if (tipo === "completo" && nascimentoISO === null) {
 
                       <div className="list-group">
                         {consultas.map((consulta) => (
-                          <div className="list-group-item" key={consulta.id}>
-                            <div className="d-flex align-items-center gap-2 mb-2">
-                              <input
-                                type="checkbox"
-                                checked={sel.includes(consulta.id)}
-                                onChange={(e) =>
-                                  setSel((prev) =>
-                                    e.target.checked
-                                      ? [...prev, consulta.id]
-                                      : prev.filter((id) => id !== consulta.id),
-                                  )
-                                }
-                              />
-
-                              <strong>Consulta {consulta.numero || ""}</strong>
-
-                              <small className="text-muted">
-                                {consulta.dataISO || ""} {consulta.hora || ""}
-                              </small>
-                            </div>
-
-                            <textarea
-                              className="form-control"
-                              rows={3}
-                              value={consulta.texto || ""}
-                              onChange={(e) =>
-                                setTextoConsulta(consulta.id, e.target.value)
-                              }
+                          <div className="list-group-item d-flex gap-3 align-items-start" key={consulta.id}>
+                            <input
+                              type="checkbox"
+                              className="form-check-input mt-2"
+                              aria-label={`Selecionar consulta ${consulta.numero || ""}`}
+                              checked={sel.includes(consulta.id)}
+                              onChange={(e) => setSel((prev) => e.target.checked
+                                ? [...prev, consulta.id]
+                                : prev.filter((id) => id !== consulta.id))}
                             />
+                            <details className="flex-grow-1" style={{ minWidth: 0 }}>
+                              <summary className="py-1" style={{ cursor: "pointer" }}>
+                                <strong>Consulta {consulta.numero || ""}</strong>{" "}
+                                <small className="text-muted ms-2">
+                                  {String(consulta.dataISO || "").replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1")} {consulta.hora || ""}
+                                </small>
+                              </summary>
+                              <div className="border-top pt-3 mt-2">
+                                {[
+                                  ["Queixa principal", consulta.queixa],
+                                  ["Avaliação", consulta.avaliacao],
+                                  ["Procedimentos realizados", consulta.procedimentos],
+                                  ["Evolução", consulta.evolucao],
+                                  ["Conduta / Plano", consulta.conduta],
+                                  ["Anotações", consulta.texto],
+                                ].filter(([, valor]) => String(valor || "").trim()).map(([titulo, valor]) => (
+                                  <div className="mb-3" key={titulo}>
+                                    <strong>{titulo}</strong>
+                                    <p className="mb-0 mt-1" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{valor}</p>
+                                  </div>
+                                ))}
+                                {![consulta.queixa, consulta.avaliacao, consulta.procedimentos, consulta.evolucao, consulta.conduta, consulta.texto]
+                                  .some((valor) => String(valor || "").trim()) && (
+                                    <p className="text-muted small mb-0">Nenhuma anotação clínica registrada nesta consulta.</p>
+                                )}
+                              </div>
+                            </details>
                           </div>
                         ))}
+                      {mostrarAvaliacaoInicialHistoricoPF && (
+                          <div className="list-group-item d-flex gap-3 align-items-start">
+                            <span aria-hidden="true" style={{width: "1em", flexShrink: 0}} />
+                            <details className="flex-grow-1" style={{minWidth: 0}}>
+                              <summary className="py-1" style={{cursor: "pointer"}}>
+                                <strong>Consulta 01 — Avaliação inicial</strong>{" "}
+                                <small className="text-muted ms-2">{String(clienteExistente.avaliacaoInicialData || "").slice(0,10).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1") || "Data não informada"}</small>
+                              </summary>
+                              <div className="border-top pt-3 mt-2">
+                                {[
+                                  ["Queixa principal", avaliacaoHistoricoPF.queixa],
+                                  ["Avaliação clínica", avaliacaoHistoricoPF.avaliacao],
+                                  ["Procedimentos realizados", avaliacaoHistoricoPF.procedimentos],
+                                  ["Evolução", avaliacaoHistoricoPF.evolucao],
+                                  ["Conduta / Plano", avaliacaoHistoricoPF.conduta],
+                                ].filter(([,valor]) => String(valor || "").trim()).map(([titulo,valor]) => (
+                                  <div className="mb-3" key={titulo}>
+                                    <strong>{titulo}</strong>
+                                    <p className="mb-0 mt-1" style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{valor}</p>
+                                  </div>
+                                ))}
+                                {![avaliacaoHistoricoPF.queixa, avaliacaoHistoricoPF.avaliacao, avaliacaoHistoricoPF.procedimentos, avaliacaoHistoricoPF.evolucao, avaliacaoHistoricoPF.conduta].some(v=>String(v || "").trim()) && <p className="text-muted small">Avaliação concluída. Sem anotações clínicas disponíveis neste registro.</p>}
+                                <small className="text-muted">Registro da avaliação inicial. Não está incluído na exclusão em lote das consultas posteriores.</small>
+                              </div>
+                            </details>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
 
-                  {clienteExistente && consultas.length === 0 && (
+                  {clienteExistente && totalHistoricoPF === 0 && (
                     <div className="col-12">
                       <button
                         type="button"
@@ -2835,141 +2955,12 @@ if (tipo === "completo" && nascimentoISO === null) {
                     </div>
                   )}
 
+                  {/* PF_DOCUMENTOS_CENTRALIZADOS */}
                   {clienteExistente && (
-                    <div className="col-12 d-flex flex-wrap gap-3 mt-4">
-                      <button type="button" className="btn btn-outline-primary"
-                        onClick={() => setPainelRevisao("documentos")}>📄 Abrir documentos (receita e atestado)</button>
-                      <button type="button" className="btn btn-outline-primary"
-                        onClick={() => setPainelRevisao("profissional")}>👤 Abrir dados do profissional</button>
+                    <div className="col-12 mt-3">
+                      <p className="text-muted small mb-0">Após salvar a avaliação, utilize o menu Documentos do prontuário para gerar receitas, atestados e relatórios e configurar os dados profissionais.</p>
                     </div>
                   )}
-                    </>
-                  )}
-                  {painelRevisao && (
-                    <div className="col-12 d-flex align-items-center gap-3 flex-wrap my-3">
-                      <button type="button" className="btn btn-outline-secondary"
-                        onClick={() => setPainelRevisao(null)}>← Voltar à revisão</button>
-                      <h3 className="m-0">{painelRevisao === "documentos" ? "Documentos" : "Dados do profissional"}</h3>
-                    </div>
-                  )}
-                  {clienteExistente && painelRevisao && (
-                    <>
-                      {painelRevisao === "documentos" && (
-                        <>
-                      <SectionHeader
-                        number="7"
-                        title="Documentos"
-                        subtitle="Receita e atestado"
-                      />
-
-                      <div className="col-12">
-                        <label className="form-label">Receita</label>
-                        <textarea
-                          className="form-control"
-                          rows={4}
-                          value={receitaTexto}
-                          onChange={(e) => setReceitaTexto(e.target.value)}
-                        />
-
-                        <button
-                          type="button"
-                          className="btn btn-outline-primary mt-2"
-                          onClick={() =>
-                            imprimirReceita(clienteExistente, receitaTexto)
-                          }
-                        >
-                          Gerar receita (PDF)
-                        </button>
-                      </div>
-
-                      <div className="col-12">
-                        <label className="form-label">
-                          Destinatário do atestado
-                        </label>
-                        <input
-                          className="form-control"
-                          value={atestadoPara}
-                          onChange={(e) => setAtestadoPara(e.target.value)}
-                        />
-                      </div>
-
-                      <div className="col-12">
-                        <label className="form-label">Texto do atestado</label>
-                        <textarea
-                          className="form-control"
-                          rows={4}
-                          value={atestadoTexto}
-                          onChange={(e) => setAtestadoTexto(e.target.value)}
-                        />
-
-                        <button
-                          type="button"
-                          className="btn btn-outline-primary mt-2"
-                          onClick={() =>
-                            imprimirAtestado(
-                              clienteExistente,
-                              atestadoPara,
-                              atestadoTexto,
-                            )
-                          }
-                        >
-                          Gerar atestado (PDF)
-                        </button>
-                      </div>
-
-                        </>
-                      )}
-                      {painelRevisao === "profissional" && (
-                        <>
-                      <SectionHeader
-                        number="8"
-                        title="Dados do profissional"
-                        subtitle="Informações utilizadas nos documentos"
-                      />
-
-                      {[
-                        ["Nome", "nome"],
-                        ["Registro", "registro"],
-                        ["E-mail", "email"],
-                        ["Telefone", "telefone"],
-                        ["Endereço", "endereco"],
-                      ].map(([rotulo, chave]) => (
-                        <div className="col-md-6" key={chave}>
-                          <label className="form-label">{rotulo}</label>
-                          <input
-                            className="form-control"
-                            value={prof[chave] || ""}
-                            onChange={(e) =>
-                              setProf((prev) => ({
-                                ...prev,
-                                [chave]: e.target.value,
-                              }))
-                            }
-                          />
-                        </div>
-                      ))}
-
-                      <div className="col-12">
-                        <button
-                          type="button"
-                          className="btn btn-outline-secondary"
-                          onClick={salvarProf}
-                        >
-                          Salvar dados do profissional
-                        </button>
-                      </div>
-
-                      <div className="col-12 mt-4">
-                        <button
-                          type="button"
-                          className="btn btn-outline-danger"
-                          onClick={apagarPaciente}
-                        >
-                          Excluir paciente
-                        </button>
-                      </div>
-                        </>
-                      )}
                     </>
                   )}
                 </>

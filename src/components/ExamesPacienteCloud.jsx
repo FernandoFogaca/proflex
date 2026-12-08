@@ -6,7 +6,7 @@ import {
   excluirExame,
 } from "../services/exames.js";
 
-export default function ExamesPacienteCloud({ pacienteId }) {
+export default function ExamesPacienteCloud({ pacienteId, categoria = "exame" }) {
   const formRef = useRef(null);
   const [lista, setLista] = useState([]);
   const [arquivo, setArquivo] = useState(null);
@@ -16,6 +16,7 @@ export default function ExamesPacienteCloud({ pacienteId }) {
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
   const [versao, setVersao] = useState(0);
+  const listaFiltrada = lista.filter((item) => (item.categoria || "exame") === categoria);
 
   useEffect(() => {
     let ativo = true;
@@ -37,6 +38,7 @@ export default function ExamesPacienteCloud({ pacienteId }) {
     try {
       await salvarExame(pacienteId, {
         arquivo,
+        categoria,
         tipoExame: tipo,
         dataExame: data,
         origem: "",
@@ -102,8 +104,8 @@ export default function ExamesPacienteCloud({ pacienteId }) {
         </button>
       </form>
       <div>
-        {lista.length === 0 && <p className="text-muted mb-0">Nenhum exame guardado.</p>}
-        {lista.map((exame) => (
+        {listaFiltrada.length === 0 && <p className="text-muted mb-0">Nenhum exame guardado.</p>}
+        {listaFiltrada.map((exame) => (
           <div key={exame.id} className="d-flex justify-content-between align-items-center gap-2 border-top py-2 flex-wrap">
             <div>
               <strong>{exame.tipoExame}</strong>

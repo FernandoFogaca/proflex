@@ -102,6 +102,24 @@ function validarCaminho(publicId, uid, pacienteId, resourceType) {
 }
 
 export default async function handler(req, res) {
+  const inicioLeitura = Date.now();
+  const temposLeitura = {};
+  let ultimoMarco = inicioLeitura;
+  const marcarLeitura = (nome) => {
+    const agora = Date.now();
+    temposLeitura[nome] = agora - ultimoMarco;
+    ultimoMarco = agora;
+  };
+  const reportarLeitura = (acao) => {
+    marcarLeitura("resposta");
+    const total = Date.now() - inicioLeitura;
+    res.setHeader("Server-Timing", Object.entries({ ...temposLeitura, total })
+      .map(([nome, ms]) => `${nome};dur=${ms}`).join(", "));
+    if (!process.env.VERCEL_ENV || process.env.VERCEL_ENV === "development") {
+      console.info("[PROFLEX-LEITURA]", acao, JSON.stringify({ ...temposLeitura, total }));
+    }
+  };
+  let etapaDiagnostico = "inicio";
   res.setHeader("Cache-Control", "no-store");
 
   if (req.method !== "POST") {
@@ -121,13 +139,16 @@ export default async function handler(req, res) {
       });
     }
 
+    etapaDiagnostico = "firebase-init";
     const app = adminApp();
 
+    etapaDiagnostico = "firebase-token";
     const usuario = await getAuth(app).verifyIdToken(
       authorization.slice(7).trim(),
       true
     );
 
+    marcarLeitura("autenticacao");
     if (!usuario.email_verified) {
       return res.status(403).json({
         erro: "E-mail não verificado.",
@@ -136,6 +157,27 @@ export default async function handler(req, res) {
 
     const entrada = req.body || {};
     const { acao, pacienteId } = entrada;
+
+    // PF_CONFIG_DOCUMENTOS: configurações por conta, não por paciente.
+    if (["ler-perfil-documentos", "salvar-perfil-documentos"].includes(acao)) {
+      const ref = getFirestore(app).collection("usuarios").doc(usuario.uid)
+        .collection("configuracoes").doc("documentos");
+      const limites = { nome: 160, registro: 80, email: 160, telefone: 60, endereco: 300 };
+      if (acao === "ler-perfil-documentos") {
+        const snap = await ref.get();
+        const dados = snap.data() || {};
+        const perfil = Object.fromEntries(Object.keys(limites).map(k => [k, typeof dados[k] === "string" ? dados[k].slice(0, limites[k]) : ""]));
+        return res.status(200).json({ perfil });
+      }
+      const p = entrada.perfil;
+      if (!p || Object.entries(limites).some(([k,n]) => typeof p[k] !== "string" || p[k].trim().length > n) || !p.nome.trim() || !p.registro.trim()) {
+        return res.status(400).json({ erro: "Confira nome, registro e os demais dados profissionais." });
+      }
+      const perfil = Object.fromEntries(Object.keys(limites).map(k => [k,p[k].trim()]));
+      await ref.set({ ...perfil, atualizadoEm: FieldValue.serverTimestamp(), atualizadoPor: usuario.uid }, { merge: true });
+      return res.status(200).json({ perfil });
+    }
+
 
     if (!idValido(pacienteId)) {
       return res.status(400).json({
@@ -151,7 +193,9 @@ export default async function handler(req, res) {
       .collection("pacientes")
       .doc(pacienteId);
 
+    etapaDiagnostico = "firestore-paciente";
     const paciente = await pacienteRef.get();
+    marcarLeitura("paciente");
 
     if (!paciente.exists) {
       return res.status(403).json({
@@ -161,16 +205,113 @@ export default async function handler(req, res) {
 
     const colecao = pacienteRef.collection("exames");
 
+    // PF_DOCUMENTOS_HISTORICO: mesma coleção protegida, estado separado dos exames.
+    if (acao === "listar-documentos") {
+      const snapshot = await colecao.where("estado", "==", "documento").get();
+      const documentos = snapshot.docs.flatMap((registro) => {
+        const d = registro.data();
+        if (d.pacienteId !== pacienteId || d.categoria !== "documento") return [];
+        return [{
+          id: registro.id, tipo: d.tipoExame, nomeArquivo: d.nomeArquivo,
+          status: d.statusDocumento === "cancelado" ? "cancelado" : "rascunho",
+          criadoEm: d.criadoEm?.toDate?.().toISOString() || null,
+          autor: d.autorDocumento || "Conta autenticada",
+          canceladoEm: d.canceladoEm?.toDate?.().toISOString() || null,
+          canceladoPor: d.canceladoPor || "", motivoCancelamento: d.motivoCancelamento || "",
+        }];
+      }).sort((a,b) => String(b.criadoEm || "").localeCompare(String(a.criadoEm || "")));
+      return res.status(200).json({ documentos });
+    }
+
+    if (["abrir-documento", "cancelar-documento"].includes(acao)) {
+      const id = entrada.exameId;
+      if (!idValido(id)) return res.status(400).json({ erro: "Documento inválido." });
+      const ref = colecao.doc(id);
+      const autorizado = (d) => d && d.pacienteId === pacienteId &&
+        d.estado === "documento" && d.categoria === "documento" &&
+        d.cloudResourceType === "raw" && d.cloudFormat === "pdf" &&
+        validarCaminho(d.cloudPublicId, usuario.uid, pacienteId, "raw") === id;
+      if (acao === "cancelar-documento") {
+        const motivo = typeof entrada.motivo === "string" ? entrada.motivo.trim() : "";
+        if (!motivo || motivo.length > 300) return res.status(400).json({ erro: "Informe o motivo (até 300 caracteres)." });
+        const resultado = await db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          const d = snap.data();
+          if (!autorizado(d)) return false;
+          if (d.statusDocumento === "cancelado") return true;
+          tx.update(ref, {
+            statusDocumento: "cancelado", motivoCancelamento: motivo,
+            canceladoPorUid: usuario.uid, canceladoPor: String(usuario.name || usuario.email || "Conta autenticada").slice(0,200),
+            canceladoEm: FieldValue.serverTimestamp(), atualizadoEm: FieldValue.serverTimestamp(),
+          });
+          return true;
+        });
+        if (!resultado) return res.status(403).json({ erro: "Documento não autorizado." });
+        return res.status(200).json({ cancelado: true });
+      }
+      const snap = await ref.get();
+      const d = snap.data();
+      if (!autorizado(d)) return res.status(403).json({ erro: "Documento não autorizado." });
+      configurarCloudinary();
+      const url = cloudinary.utils.private_download_url(d.cloudPublicId, d.cloudFormat, {
+        resource_type: "raw", type: "authenticated", expires_at: Math.floor(Date.now()/1000)+120,
+      });
+      return res.status(200).json({ url });
+    }
+
+
+    // Contagem independente da galeria, sem URLs nem download de arquivos.
+    if (acao === "contar-anexos") {
+      const registros = await colecao.where("estado", "==", "pronto")
+        .select("categoria", "tipoExame").get();
+      let fotos = 0;
+      let exames = 0;
+      for (const registro of registros.docs) {
+        const dados = registro.data();
+        const categoria = dados.categoria || (String(dados.tipoExame || "").toLowerCase().startsWith("foto") ? "foto_clinica" : "exame");
+        if (categoria === "foto_clinica") fotos++;
+        else if (categoria === "exame") exames++;
+      }
+      return res.status(200).json({ fotos, exames });
+    }
+
+
+    etapaDiagnostico = "cloudinary-config";
     configurarCloudinary();
 
+    etapaDiagnostico = "listagem";
     if (acao === "listar") {
       const snapshot = await colecao.where("estado", "==", "pronto").limit(100).get();
+      marcarLeitura("listagem");
       const exames = snapshot.docs.map((registro) => {
         const dados = registro.data();
+        const categoria = dados.categoria || (String(dados.tipoExame || "").toLowerCase().startsWith("foto") ? "foto_clinica" : "exame");
+        let preview = {};
+        // Same ownership, state, path and format validation as the individual opening endpoint.
+        if (entrada.incluirFotos === true && categoria === "foto_clinica") {
+          if (dados.pacienteId === pacienteId && dados.estado === "pronto" &&
+              dados.cloudResourceType === "image" &&
+              ["jpg", "jpeg", "png"].includes(dados.cloudFormat) &&
+              validarCaminho(dados.cloudPublicId, usuario.uid, pacienteId, "image")) {
+            try {
+              preview = { url: cloudinary.utils.private_download_url(
+                dados.cloudPublicId, dados.cloudFormat, {
+                  resource_type: "image", type: "authenticated",
+                  expires_at: Math.floor(Date.now() / 1000) + 120,
+                }) };
+            } catch {
+              preview = { url: "", erroUrl: "Não foi possível autorizar a fotografia." };
+            }
+          } else {
+            preview = { url: "", erroUrl: "Arquivo não autorizado." };
+          }
+        }
         return {
+          ...preview,
           id: registro.id,
           pacienteId: dados.pacienteId,
           tipoExame: dados.tipoExame,
+          categoria,
           dataExame: dados.dataExame,
           origem: dados.origem || "",
           observacoes: dados.observacoes || "",
@@ -182,6 +323,7 @@ export default async function handler(req, res) {
         };
       });
       exames.sort((a, b) => String(b.dataExame || "").localeCompare(String(a.dataExame || "")));
+      reportarLeitura("listar");
       return res.status(200).json({ exames });
     }
 
@@ -189,6 +331,7 @@ export default async function handler(req, res) {
       const {
         publicId,
         resourceType,
+        categoria = "exame",
         tipoExame,
         dataExame,
         origem = "",
@@ -199,6 +342,9 @@ export default async function handler(req, res) {
 
       if (
         !["image", "raw"].includes(resourceType) ||
+        !["exame", "foto_clinica", "documento"].includes(categoria) ||
+        (categoria === "foto_clinica" && resourceType !== "image") ||
+        (categoria === "documento" && (resourceType !== "raw" || !["Relatório clínico", "Declaração de comparecimento", "Atestado de afastamento", "Receita"].includes(tipoExame) || consultaId !== "")) ||
         !validarCaminho(
           publicId,
           usuario.uid,
@@ -237,7 +383,7 @@ export default async function handler(req, res) {
 
       const formatoValido =
         resourceType === "raw"
-          ? remoto.format === "pdf"
+          ? (remoto.format === "pdf" || (remoto.format == null && remoto.public_id.toLowerCase().endsWith(".pdf")))
           : ["jpg", "jpeg", "png"].includes(
               remoto.format
             );
@@ -264,7 +410,12 @@ export default async function handler(req, res) {
       );
 
       await colecao.doc(exameId).create({
+        ...(categoria === "documento" ? {
+          statusDocumento: "rascunho", autorDocumentoUid: usuario.uid,
+          autorDocumento: String(usuario.name || usuario.email || "Conta autenticada").slice(0,200),
+        } : {}),
         pacienteId,
+        categoria,
         tipoExame: tipoExame.trim(),
         dataExame,
         origem: origem.trim(),
@@ -280,8 +431,8 @@ export default async function handler(req, res) {
         tamanhoArquivo: remoto.bytes,
         cloudPublicId: publicId,
         cloudResourceType: resourceType,
-        cloudFormat: remoto.format,
-        estado: "pronto",
+        cloudFormat: resourceType === "raw" ? "pdf" : remoto.format,
+        estado: categoria === "documento" ? "documento" : "pronto",
         criadoEm: FieldValue.serverTimestamp(),
         atualizadoEm: FieldValue.serverTimestamp(),
       });
@@ -301,6 +452,7 @@ export default async function handler(req, res) {
 
     const registroRef = colecao.doc(exameId);
     const registro = await registroRef.get();
+    marcarLeitura("registro");
 
     if (!registro.exists) {
       return res.status(404).json({
@@ -341,6 +493,7 @@ export default async function handler(req, res) {
         }
       );
 
+      reportarLeitura("abrir");
       return res.status(200).json({ url });
     }
 
@@ -394,7 +547,25 @@ export default async function handler(req, res) {
     });
 
   } catch (erro) {
-    if (erro.code?.startsWith("auth/")) {
+    const mensagemDiag = String(erro?.message || erro?.error?.message || "");
+    const codigoDiag = String(erro?.code || erro?.http_code || "sem-codigo");
+    console.error("[PROFLEX-DIAG-V2] " + JSON.stringify({
+      api: "arquivo.js",
+      etapa: etapaDiagnostico,
+      codigo: /^[a-zA-Z0-9_/-]{1,60}$/.test(codigoDiag) ? codigoDiag : "outro",
+      firebase: Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON),
+      cloudName: Boolean(process.env.CLOUDINARY_CLOUD_NAME),
+      apiKey: Boolean(process.env.CLOUDINARY_API_KEY),
+      apiSecret: Boolean(process.env.CLOUDINARY_API_SECRET),
+      configuracaoAusente: /n[aã]o configurado|missing.*(key|secret)/i.test(mensagemDiag),
+      permissao: /permission|denied|forbidden/i.test(mensagemDiag),
+      credencial: /credential|invalid_grant|private key|unauthorized/i.test(mensagemDiag),
+      projeto: /project.?id|project id/i.test(mensagemDiag),
+      indice: /index|failed.precondition/i.test(mensagemDiag),
+      rede: /network|timeout|ENOTFOUND|ECONN|unavailable/i.test(mensagemDiag)
+    }));
+
+    if (String(erro?.code || "").startsWith("auth/")) {
       return res.status(401).json({
         erro: "Sessão inválida ou expirada.",
       });

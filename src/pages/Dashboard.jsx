@@ -1,3 +1,4 @@
+import { getDocFromServer as pfCampaignGetServer, runTransaction as pfCampaignTransaction, serverTimestamp as pfCampaignTimestamp } from "firebase/firestore";
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useApp } from "../context/AppContext.jsx";
@@ -178,14 +179,13 @@ function isBlocked(client) {
 }
 
 function getLastAttendance(client) {
-  const records = Array.isArray(client.consultas) ? client.consultas : [];
-
-  const dates = records
-    .map((record) => parseDate(record.dataISO || record.data))
-    .filter(Boolean)
-    .sort((a, b) => b.getTime() - a.getTime());
-
-  return dates[0] || null;
+  const registros = Array.isArray(client.consultas) ? client.consultas : [];
+  const datas = registros.map(r => parseDate(r.dataISO || r.data)).filter(Boolean);
+  if (client.avaliacaoInicialConcluida === true) {
+    const inicial = parseDate(client.avaliacaoInicialData || client.avaliacaoInicial?.dataISO);
+    if (inicial) datas.push(inicial);
+  }
+  return datas.sort((a,b) => b.getTime()-a.getTime())[0] || null;
 }
 
 function getConsent(client, channel) {
@@ -299,6 +299,125 @@ function TimeRow({ time, title, subtitle, icon: Icon = CalendarCheck2 }) {
 // DASHBOARD
 // ======================================================
 
+
+
+
+
+// PF_CAMPANHA_ASSISTIDA_V4
+function CampanhasAssistidasPF({ clients }) {
+  const [uid,setUid] = useState(null);
+  const [canal,setCanal] = useState("whatsapp");
+  const [modelo,setModelo] = useState("horarios");
+  const modelos = {horarios:"Olá! Temos horários disponíveis para novos atendimentos. Caso tenha interesse, entre em contato para agendar.", oferta:"Olá! Temos uma condição especial para novos agendamentos. Entre em contato para saber mais.", retorno:"Olá! Gostaríamos de convidar você a retornar ao consultório. Temos novos horários disponíveis.", livre:""};
+  const [mensagem,setMensagem] = useState(modelos.horarios);
+  const [busca,setBusca] = useState("");
+  const [filtro,setFiltro] = useState("todos");
+  const [mostrarOutros,setMostrarOutros] = useState(true);
+  const [limite,setLimite] = useState(12);
+  const [editores,setEditores] = useState({});
+  const [pendentes,setPendentes] = useState({});
+  const [avisos,setAvisos] = useState({});
+  const locks = React.useRef(new Set());
+  const sessao = React.useRef(null);
+  useEffect(() => onAuthStateChanged(auth,u=>{
+    const id=u?.emailVerified?u.uid:null;
+    sessao.current=id;setUid(id);setEditores({});setPendentes({});setAvisos({});setBusca("");setMensagem(modelos.horarios);setModelo("horarios");setCanal("whatsapp");setFiltro("todos");setMostrarOutros(true);setLimite(12);
+  }),[]);
+  const texto=v=>typeof v==="string"?v.trim():"";
+  const email=c=>/^[^\s@,;?&#]+@[^\s@,;?&#]+\.[^\s@,;?&#]+$/.test(texto(c.email))?texto(c.email):"";
+  const telefone=c=>{
+    const v=(texto(c.whatsapp)||texto(c.telefone)).replace(/[\s().-]/g,"");
+    const n=v.startsWith("00")?"+"+v.slice(2):v;
+    return /^\+[1-9]\d{7,14}$/.test(n)?n.slice(1):"";
+  };
+  const bloqueado=c=>isBlocked(c)||[c.situacao,c.statusCadastro,c.statusPaciente].some(v=>isBlocked({situacaoCadastro:v}));
+  const dias=c=>{const d=getLastAttendance(c);return d?daysBetween(d,new Date()):null;};
+  const motivo=(c,via=canal)=>bloqueado(c)?"Contato bloqueado":getSituation(c)!=="ativo"?"Confirme a situação":!getConsent(c,via)?"Falta autorização":via==="email"&&!email(c)?"E-mail inválido ou ausente":via==="whatsapp"&&!telefone(c)?"Telefone sem código do país (+DDI)":"";
+  const assinatura=c=>JSON.stringify([getSituation(c),getConsent(c,"email"),getConsent(c,"whatsapp"),bloqueado(c),email(c),telefone(c)]);
+  const refPaciente=id=>{
+    if(!uid||sessao.current!==uid||auth.currentUser?.uid!==uid||!auth.currentUser?.emailVerified||!/^[A-Za-z0-9_-]{1,128}$/.test(id))throw new Error("Sessão inválida.");
+    return doc(db,"usuarios",uid,"pacientes",id);
+  };
+  const leitura=async id=>{
+    let timer;
+    try {
+      const snap=await Promise.race([pfCampaignGetServer(refPaciente(id)),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("Tempo de conexão excedido.")),12000);})]);
+      if(!snap.exists()||sessao.current!==uid||auth.currentUser?.uid!==uid)throw new Error("Cadastro indisponível.");
+      return snap.data();
+    } finally {clearTimeout(timer);}
+  };
+  const aviso=(id,msg)=>{if(sessao.current===uid)setAvisos(a=>({...a,[id]:msg}));};
+  const iniciar=(id,acao)=>{const chave=`${uid}:${id}`;if(locks.current.has(chave))return false;locks.current.add(chave);setPendentes(p=>({...p,[id]:acao}));aviso(id,"");return true;};
+  const terminar=id=>{locks.current.delete(`${uid}:${id}`);if(sessao.current===uid)setPendentes(p=>{const n={...p};delete n[id];return n;});};
+  const fechar=id=>setEditores(e=>{const n={...e};delete n[id];return n;});
+  const editar=c=>{
+    const id=String(c.id);if(bloqueado(c)||pendentes[id])return;
+    setEditores(e=>({...e,[id]:{original:assinatura(c),situacao:getSituation(c)==="ativo",email:getConsent(c,"email"),whatsapp:getConsent(c,"whatsapp"),origem:""}}));aviso(id,"");
+  };
+  const campo=(id,k,v)=>setEditores(e=>({...e,[id]:{...e[id],[k]:v}}));
+  async function salvar(c){
+    const id=String(c.id),e=editores[id];if(!e||!e.origem.trim()||!iniciar(id,"Salvando…"))return;
+    try {
+      await leitura(id);
+      await pfCampaignTransaction(db,async tx=>{
+        const ref=refPaciente(id),snap=await tx.get(ref),atual=snap.data();
+        if(!snap.exists()||sessao.current!==uid||auth.currentUser?.uid!==uid||assinatura(atual)!==e.original||bloqueado(atual))throw new Error("Cadastro alterado ou bloqueado.");
+        tx.update(ref,{situacaoCadastro:e.situacao?"ativo":"nao_confirmada",consentimentoEmailMarketing:e.email,consentimentoWhatsappMarketing:e.whatsapp,revisaoContatoCampanha:{origem:e.origem.trim().slice(0,300),revisadoPor:uid,revisadoEm:pfCampaignTimestamp()}});
+      });
+      if(sessao.current===uid){fechar(id);aviso(id,"Cadastro atualizado. Aguarde a lista refletir a alteração.");}
+    } catch {aviso(id,"Não foi possível confirmar a gravação. Confira o cadastro atualizado antes de tentar novamente.");}
+    finally {terminar(id);}
+  }
+  async function abrir(c){
+    const id=String(c.id),via=canal,corpo=mensagem.trim();
+    if(!corpo||motivo(c,via)||!iniciar(id,"Conferindo…"))return;
+    let janela=null;
+    try {
+      if(via==="whatsapp"){janela=window.open("about:blank","_blank");if(janela)janela.opener=null;}
+      const atual=await leitura(id);
+      if(motivo(atual,via)||assinatura(atual)!==assinatura(c))throw new Error("Cadastro alterado.");
+      if(sessao.current!==uid||auth.currentUser?.uid!==uid)throw new Error("Sessão inválida.");
+      if(via==="whatsapp"){
+        if(!janela||janela.closed)throw new Error("Permita novas abas.");
+        janela.location.replace(`https://wa.me/${telefone(atual)}?text=${encodeURIComponent(corpo)}`);
+      } else window.location.href=`mailto:${encodeURIComponent(email(atual)).replace(/%40/g,"@")}?subject=${encodeURIComponent("Mensagem do consultório")}&body=${encodeURIComponent(corpo)}`;
+      aviso(id,"Mensagem preparada. Confirme o envio no aplicativo.");
+    } catch {if(janela&&!janela.closed)janela.close();aviso(id,"Não foi possível abrir. Confira o cadastro, a conexão e a permissão de novas abas.");}
+    finally {terminar(id);}
+  }
+  const lista=useMemo(()=>clients.map(c=>({c,d:dias(c)})).filter(({c,d})=>(!busca||normalize(c.nome).includes(normalize(busca)))&&(filtro==="todos"||(d!==null&&d>=90))).sort((a,b)=>(b.d??-1)-(a.d??-1)||String(a.c.nome||"").localeCompare(String(b.c.nome||""))),[clients,busca,filtro]);
+  const aptos=lista.filter(({c})=>!motivo(c)),outros=lista.filter(({c})=>motivo(c));
+  const exibidos=(mostrarOutros||busca?[...aptos,...outros]:aptos).slice(0,limite);
+  const total=mostrarOutros||busca?lista.length:aptos.length;
+  const botao="pf-button pf-button-primary",sec="pf-button pf-button-light";
+  if(!uid)return <section className="pf-card">Entre com uma conta verificada para usar as promoções.</section>;
+  return <section className="pf-card" style={{overflow:"visible"}}>
+    <h2 className="pf-section-title">Enviar promoção</h2>
+    <div style={{marginTop:16}}>
+      <label className="pf-field-label" htmlFor="pf-modelo-v4">Escolha uma mensagem</label>
+      <select id="pf-modelo-v4" className="pf-input" value={modelo} onChange={e=>{setModelo(e.target.value);setMensagem(modelos[e.target.value]);}}><option value="horarios">Horários disponíveis</option><option value="oferta">Condição especial</option><option value="retorno">Convite para retornar</option><option value="livre">Escrever minha mensagem</option></select>
+      <label className="pf-field-label mt-3" htmlFor="pf-mensagem-v4">Mensagem</label>
+      <textarea id="pf-mensagem-v4" className="pf-input" rows={4} maxLength={1500} value={mensagem} onChange={e=>setMensagem(e.target.value)} style={{width:"100%",resize:"vertical"}}/>
+      <div className="d-flex gap-2 flex-wrap mt-3" aria-label="Canal"><button type="button" className={canal==="whatsapp"?botao:sec} aria-pressed={canal==="whatsapp"} onClick={()=>{setCanal("whatsapp");setLimite(12);}}><MessageCircle size={17}/> WhatsApp</button><button type="button" className={canal==="email"?botao:sec} aria-pressed={canal==="email"} onClick={()=>{setCanal("email");setLimite(12);}}><Mail size={17}/> E-mail</button></div>
+    </div>
+    <hr/>
+    <h3 className="pf-section-title">Pacientes ({aptos.length} autorizados)</h3>
+    <p className="pf-section-subtitle">Abra a mensagem pelo botão do paciente autorizado. Nos demais, confira a autorização ou edite o cadastro.</p>
+    <div className="d-flex gap-2 flex-wrap mb-3"><input type="search" aria-label="Buscar paciente" placeholder="Buscar pelo nome" className="pf-input" style={{flex:"1 1 190px",width:"auto"}} value={busca} onChange={e=>{setBusca(e.target.value);setLimite(12);}}/><button type="button" className={filtro==="todos"?botao:sec} onClick={()=>{setFiltro("todos");setLimite(12);}}>Todos</button><button type="button" className={filtro==="retorno"?botao:sec} onClick={()=>{setFiltro("retorno");setLimite(12);}}>Sugerir retornos (90 dias)</button></div>
+    <button type="button" className={sec} onClick={()=>{setMostrarOutros(v=>!v);setLimite(12);}}>{mostrarOutros?"Mostrar somente autorizados":`Mostrar todos os cadastros (${outros.length} outros)`}</button>
+    {!exibidos.length&&<p className="pf-section-subtitle mt-3">{lista.length?"Nenhum autorizado para este canal. Confira os outros cadastros acima.":"Nenhum paciente encontrado."}</p>}
+    <div style={{display:"grid",gap:10,marginTop:12}}>
+      {exibidos.map(({c,d})=>{const id=String(c.id),m=motivo(c),e=editores[id],ocupado=Boolean(pendentes[id]);return <div key={id} style={{padding:14,border:"1px solid var(--pf-border, #dce5e8)",borderRadius:10,minWidth:0}}>
+        <div className="d-flex align-items-center justify-content-between flex-wrap gap-2"><div style={{minWidth:0,overflowWrap:"anywhere"}}><strong>{c.nome||"Paciente"}</strong><div className="pf-section-subtitle">{d===null?"Sem atendimento registrado":d<0?"Data de atendimento futura":`Último atendimento há ${d} dia(s)`}</div><small style={{color:m?"inherit":"#16805a"}}>{m||"Autorizado"}</small></div><div className="d-flex gap-2 flex-wrap">{!m&&<button type="button" className={botao} disabled={ocupado||!mensagem.trim()} onClick={()=>abrir(c)}>{pendentes[id]|| (canal==="whatsapp"?"Abrir WhatsApp":"Abrir e-mail")}</button>}{!bloqueado(c)&&<button type="button" className={sec} disabled={ocupado} onClick={()=>e?fechar(id):editar(c)}>{e?"Fechar":m?"Conferir autorização":"Editar autorização"}</button>}<a className={sec} href={`/agendar?clienteId=${encodeURIComponent(id)}&tipo=completo&origem=prontuario`} target="_blank" rel="noopener noreferrer">Editar cadastro</a></div></div>
+        {e&&<div className="mt-3 pt-3" style={{borderTop:"1px solid var(--pf-border, #dce5e8)"}}><p className="pf-section-subtitle">Registre somente autorizações que o paciente realmente concedeu.</p><label className="d-flex gap-2 mb-2"><input type="checkbox" checked={e.situacao} disabled={ocupado} onChange={v=>campo(id,"situacao",v.target.checked)}/> Paciente ativo, sem restrições de contato</label><label className="d-flex gap-2 mb-2"><input type="checkbox" checked={e.whatsapp} disabled={ocupado} onChange={v=>campo(id,"whatsapp",v.target.checked)}/> Autorizou promoções por WhatsApp</label><label className="d-flex gap-2 mb-2"><input type="checkbox" checked={e.email} disabled={ocupado} onChange={v=>campo(id,"email",v.target.checked)}/> Autorizou promoções por e-mail</label><label className="pf-field-label">Onde ou quando o paciente autorizou?<input className="pf-input" maxLength={300} placeholder="Ex.: autorização presencial, data" value={e.origem} disabled={ocupado} onChange={v=>campo(id,"origem",v.target.value)}/></label><div className="d-flex gap-2 mt-2"><button type="button" className={botao} disabled={ocupado||!e.origem.trim()} onClick={()=>salvar(c)}>{pendentes[id]||"Salvar autorização"}</button><button type="button" className={sec} onClick={()=>fechar(id)}>Fechar</button></div></div>}
+        {avisos[id]&&<p role="status" className="pf-section-subtitle mt-2 mb-0">{avisos[id]}</p>}
+      </div>;})}
+    </div>
+    {total>limite&&<button type="button" className={sec+" mt-3"} onClick={()=>setLimite(n=>n+12)}>Mostrar mais pacientes ({total-limite})</button>}
+    <p className="pf-section-subtitle mt-3 mb-0">Confirme o envio no WhatsApp ou no e-mail. Não inclua dados clínicos na mensagem.</p>
+  </section>;
+}
+
 export default function Dashboard() {
   const navigate = useNavigate();
   const [isOwner, setIsOwner] = useState(false);
@@ -335,20 +454,10 @@ export default function Dashboard() {
   const { clients = [], appointments = [] } = useApp();
 
   const [chartView, setChartView] = useState("days");
+  const [painelSimplesPF, setPainelSimplesPF] = useState("hoje");
   const [activePanel, setActivePanel] = useState(null);
 
-  const [campaignOpen, setCampaignOpen] = useState(false);
-  const [inactiveDays, setInactiveDays] = useState(90);
-  const [recipientLimit, setRecipientLimit] = useState(10);
-  const [channel, setChannel] = useState("email");
-  const [message, setMessage] = useState(DEFAULT_MESSAGE);
-  const [search, setSearch] = useState("");
 
-  const [selectedIds, setSelectedIds] = useState([]);
-  const [reviewedIds, setReviewedIds] = useState([]);
-  const [sending, setSending] = useState(false);
-  const [feedback, setFeedback] = useState(null);
-  const [confirmSend, setConfirmSend] = useState(false);
 
   const now = new Date();
   const today = formatDateKey(now);
@@ -429,192 +538,6 @@ export default function Dashboard() {
   // ====================================================
   // CAMPAIGN ELIGIBILITY
   // ====================================================
-
-  const candidates = useMemo(() => {
-    return clients
-      .map((client) => {
-        const lastAttendance = getLastAttendance(client);
-
-        return {
-          ...client,
-          lastAttendance,
-          daysInactive: lastAttendance
-            ? daysBetween(lastAttendance, now)
-            : null,
-        };
-      })
-      .filter(
-        (client) =>
-          client.daysInactive !== null && client.daysInactive >= inactiveDays,
-      )
-      .sort((a, b) => b.daysInactive - a.daysInactive);
-  }, [clients, inactiveDays, today]);
-
-  function eligibility(client) {
-    if (isBlocked(client)) {
-      return {
-        allowed: false,
-        label: "Contato bloqueado",
-      };
-    }
-
-    if (getSituation(client) !== "ativo") {
-      return {
-        allowed: false,
-        label: "Situação do cadastro não confirmada",
-      };
-    }
-
-    if (
-      (channel === "email" || channel === "both") &&
-      (!getEmail(client) || !getConsent(client, "email"))
-    ) {
-      return {
-        allowed: false,
-        label: "E-mail ou autorização ausente",
-      };
-    }
-
-    if (
-      (channel === "whatsapp" || channel === "both") &&
-      (!getPhone(client) || !getConsent(client, "whatsapp"))
-    ) {
-      return {
-        allowed: false,
-        label: "WhatsApp ou autorização ausente",
-      };
-    }
-
-    return {
-      allowed: true,
-      label: "Apto para revisão",
-    };
-  }
-
-  const eligibleCandidates = candidates.filter(
-    (client) => eligibility(client).allowed,
-  );
-
-  const filteredCandidates = candidates.filter((client) =>
-    String(client.nome || "")
-      .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
-
-  const selectedRecipients = candidates.filter(
-    (client) =>
-      selectedIds.includes(String(client.id)) &&
-      reviewedIds.includes(String(client.id)) &&
-      eligibility(client).allowed,
-  );
-
-  function resetSelection() {
-    setSelectedIds([]);
-    setReviewedIds([]);
-    setFeedback(null);
-    setConfirmSend(false);
-  }
-
-  function toggleSelected(id) {
-    setSelectedIds((previous) => {
-      if (previous.includes(id)) {
-        return previous.filter((item) => item !== id);
-      }
-
-      if (previous.length >= recipientLimit) {
-        return previous;
-      }
-
-      return [...previous, id];
-    });
-
-    setConfirmSend(false);
-  }
-
-  function toggleReviewed(id) {
-    setReviewedIds((previous) => {
-      if (previous.includes(id)) {
-        setSelectedIds((selected) => selected.filter((item) => item !== id));
-
-        return previous.filter((item) => item !== id);
-      }
-
-      return [...previous, id];
-    });
-
-    setConfirmSend(false);
-  }
-
-  // ====================================================
-  // CAMPAIGN SENDING
-  // ====================================================
-
-  async function sendCampaign() {
-    if (sending) return;
-
-    // Revalidate against the current patient data.
-    const recipients = selectedRecipients.filter(
-      (client) => eligibility(client).allowed,
-    );
-
-    if (
-      recipients.length === 0 ||
-      recipients.length > recipientLimit ||
-      !message.trim() ||
-      !confirmSend
-    ) {
-      setFeedback({
-        type: "error",
-        text: "Revise os destinatários, a mensagem e a confirmação de envio.",
-      });
-      return;
-    }
-
-    setSending(true);
-    setFeedback(null);
-
-    try {
-      const response = await fetch("/api/campaigns/send", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "same-origin",
-        body: JSON.stringify({
-          channel,
-          message: message.trim(),
-          recipientIds: recipients.map((client) => client.id),
-          inactiveDays,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`Serviço de envio indisponível (${response.status}).`);
-      }
-
-      const result = await response.json();
-
-      if (result.success !== true) {
-        throw new Error(result.message || "O serviço não confirmou o envio.");
-      }
-
-      setFeedback({
-        type: "success",
-        text:
-          result.message ||
-          "Campanha processada. Consulte o histórico de envio para verificar os resultados.",
-      });
-
-      resetSelection();
-    } catch (error) {
-      setFeedback({
-        type: "error",
-        text: error.message || "Não foi possível enviar a campanha.",
-      });
-    } finally {
-      setSending(false);
-    }
-  }
 
   // ====================================================
   // CHART DATA
@@ -736,7 +659,25 @@ export default function Dashboard() {
     <div className="pf-dashboard">
       <style>
         {`
-          .pf-dashboard {
+
+          /* PF_DASH_SIMPLES_V3 */
+          .pf-simple-header {display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px;}
+          .pf-simple-header h1 {font-size:clamp(23px,3vw,30px);font-weight:750;margin:0 0 4px;color:var(--pf-text);}
+          .pf-simple-header p {color:var(--pf-muted);margin:0;text-transform:capitalize;}
+          .pf-simple-nav,.pf-simple-quick {display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;}
+          .pf-simple-nav .pf-tab {display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:1;min-width:100px;}
+          .pf-simple-title {font-size:20px;font-weight:700;margin:0;color:var(--pf-text);}
+          .pf-simple-summary {font-weight:650;cursor:pointer;list-style-position:inside;}
+          .pf-simple-summary svg {vertical-align:middle;margin-right:6px;}
+          .pf-simple-steps {display:flex;gap:8px;}
+          .pf-simple-steps span {flex:1;text-align:center;padding:9px;border-radius:8px;background:#F1F5F9;color:#475569;font-size:14px;}
+          .pf-simple-steps .active {background:#0F766E;color:white;font-weight:700;}
+          .pf-simple-campaign .pf-field-label {display:block;}
+          .pf-simple-campaign .pf-field-label .pf-input {display:block;width:100%;margin-top:5px;}
+          .pf-simple-list {display:grid;gap:8px;max-height:420px;overflow:auto;overscroll-behavior:contain;}
+          .pf-simple-footer {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid var(--pf-border);padding-top:14px;margin-top:16px;}
+          @media(max-width:480px){.pf-simple-nav .pf-tab{min-width:85px;font-size:12px;padding:10px 6px;}.pf-simple-title{font-size:18px;}.pf-simple-quick .pf-button{flex:1;}.pf-simple-list{max-height:360px;}}
+.pf-dashboard {
             --pf-primary: #0F766E;
             --pf-border: #E5EDF1;
             --pf-text: #253746;
@@ -1286,220 +1227,31 @@ export default function Dashboard() {
       {/* HERO */}
       {/* ============================================= */}
 
-      <header className="pf-hero">
-        <div className="d-flex justify-content-between align-items-start flex-wrap gap-3">
-          <div>
-            <div className="pf-hero-eyebrow">
-              <Sparkles size={15} />
-              ProFlex · Visão geral
-            </div>
 
-            <h1 className="pf-hero-title">Seu consultório, sob controle.</h1>
-
-            <p className="pf-hero-subtitle">
-              Pacientes, agenda e oportunidades em um só lugar.
-            </p>
-          </div>
-          {isOwner && (
-            <button
-              type="button"
-              className="btn btn-warning fw-semibold"
-              onClick={() => navigate("/admin-premium")}
-            >
-              Central Premium
-            </button>
-          )}
-
-          <div className="pf-hero-date">
-            <CalendarDays size={17} />
-
-            {now.toLocaleDateString("pt-BR", {
-              day: "2-digit",
-              month: "long",
-              year: "numeric",
-            })}
-          </div>
-        </div>
+      <header className="pf-simple-header">
+        <div><h1>Meu consultório</h1><p>{now.toLocaleDateString("pt-BR", {weekday:"long", day:"numeric",month:"long",year:"numeric"})}</p></div>
+        {isOwner && <button type="button" className="pf-button pf-button-light" onClick={()=>navigate("/admin-premium")}>Central Premium</button>}
       </header>
-
-      {/* ============================================= */}
-      {/* METRICS */}
-      {/* ============================================= */}
-
-      <div className="row g-3 mb-4">
-        <div className="col-12 col-sm-6 col-xl-3">
-          <MetricCard
-            title="Pacientes cadastrados"
-            value={clients.length}
-            description="Abrir lista e cadastrar pacientes"
-            icon={UsersRound}
-            accent={COLORS.primary}
-            iconBackground="#DFF5EE"
-            onClick={() => navigate("/clientes")}
-          />
+      <nav className="pf-simple-nav" aria-label="Painel do consultório">
+        {[{id:"hoje",label:"Hoje",Icon:CalendarDays},{id:"estatisticas",label:"Estatísticas",Icon:ChartNoAxesCombined},{id:"promocoes",label:"Promoções",Icon:Megaphone}].map(({id,label,Icon})=><button type="button" key={id} className={`pf-tab ${painelSimplesPF===id?"active":""}`} aria-pressed={painelSimplesPF===id} onClick={()=>setPainelSimplesPF(id)}><Icon size={17}/>{label}</button>)}
+      </nav>
+      <div hidden={painelSimplesPF!=="hoje"}>
+        <div className="pf-simple-quick mb-3">
+          <button type="button" className="pf-button pf-button-primary" onClick={()=>navigate("/agenda")}><CalendarPlus size={18}/> Abrir agenda</button>
+          <button type="button" className="pf-button pf-button-light" onClick={()=>navigate("/clientes")}><UsersRound size={18}/> Pacientes ({clients.length})</button>
         </div>
-
-        <div className="col-12 col-sm-6 col-xl-3">
-          <MetricCard
-            title="Consultas de hoje"
-            value={todayConsultations.length}
-            description="Ver horários e próximas consultas"
-            icon={CalendarCheck2}
-            accent={COLORS.blue}
-            iconBackground="#E1EDFF"
-            active={activePanel === "consultations"}
-            onClick={() =>
-              setActivePanel((previous) =>
-                previous === "consultations" ? null : "consultations",
-              )
-            }
-          />
-        </div>
-
-        <div className="col-12 col-sm-6 col-xl-3">
-          <MetricCard
-            title="Compromissos de hoje"
-            value={personalToday.length}
-            description="Consultar atividades e horários"
-            icon={CalendarClock}
-            accent={COLORS.amber}
-            iconBackground="#FFF1CF"
-            active={activePanel === "commitments"}
-            onClick={() =>
-              setActivePanel((previous) =>
-                previous === "commitments" ? null : "commitments",
-              )
-            }
-          />
-        </div>
-
-        <div className="col-12 col-sm-6 col-xl-3">
-          <MetricCard
-            title="Aniversariantes de hoje"
-            value={birthdays.length}
-            description="Ver pacientes aniversariantes"
-            icon={Cake}
-            accent={COLORS.pink}
-            iconBackground="#FCE7F3"
-            active={activePanel === "birthdays"}
-            onClick={() =>
-              setActivePanel((previous) =>
-                previous === "birthdays" ? null : "birthdays",
-              )
-            }
-          />
-        </div>
+        <section className="pf-card mb-3">
+          <div className="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-3"><h2 className="pf-simple-title">Agenda de hoje</h2><span className="pf-section-subtitle">{todayConsultations.length} consulta(s) · {personalToday.length} compromisso(s)</span></div>
+          {todayConsultations.length || personalToday.length ? [...todayConsultations.map(item=>({item,pessoal:false})),...personalToday.map(item=>({item,pessoal:true}))].sort((a,b)=>String(a.item.hora||"").localeCompare(String(b.item.hora||""))).map(({item,pessoal})=><TimeRow key={`${pessoal?"p":"c"}-${item.id}`} time={formatTime(item.hora)} title={pessoal?getCommitmentTitle(item):getPatientName(item)} subtitle={pessoal?"Compromisso pessoal":item.status||"Agendado"} icon={pessoal?Clock3:CalendarCheck2}/>) : <p className="pf-empty">Nenhum atendimento ou compromisso para hoje.</p>}
+        </section>
+        <section className="pf-card mb-3">
+          <h2 className="pf-simple-title mb-3">Próximas consultas</h2>
+          {upcomingConsultations.length?upcomingConsultations.map(item=><TimeRow key={item.id} time={formatTime(item.hora)} title={getPatientName(item)} subtitle={formatDateBR(item.data)} icon={CalendarPlus}/>):<p className="pf-section-subtitle">Nenhuma consulta futura registrada.</p>}
+        </section>
+        <details className="pf-card mb-3"><summary className="pf-simple-summary"><Cake size={18}/> Aniversariantes de hoje ({birthdays.length})</summary>{birthdays.length?birthdays.map(client=><TimeRow key={client.id} time="Hoje" title={client.nome} subtitle="Aniversário" icon={Cake}/>):<p className="pf-section-subtitle mt-2">Nenhum aniversário hoje.</p>}</details>
       </div>
-
-      {/* ============================================= */}
-      {/* QUICK ACCESS PANEL */}
-      {/* ============================================= */}
-
-      {activePanel && (
-        <div className="pf-card mb-4">
-          <SectionHeading
-            icon={
-              activePanel === "consultations"
-                ? CalendarCheck2
-                : activePanel === "commitments"
-                  ? CalendarClock
-                  : Cake
-            }
-            title={
-              activePanel === "consultations"
-                ? "Consultas e próximos atendimentos"
-                : activePanel === "commitments"
-                  ? "Compromissos de hoje"
-                  : "Aniversariantes de hoje"
-            }
-            action={
-              <button
-                type="button"
-                className="pf-button pf-button-light"
-                onClick={() => setActivePanel(null)}
-                aria-label="Fechar painel"
-              >
-                <X size={16} />
-              </button>
-            }
-          />
-
-          {activePanel === "consultations" && (
-            <>
-              <h6 className="fw-bold mb-2">Consultas de hoje</h6>
-
-              {todayConsultations.length ? (
-                todayConsultations.map((item) => (
-                  <TimeRow
-                    key={item.id}
-                    time={formatTime(item.hora)}
-                    title={getPatientName(item)}
-                    subtitle={"Situação: " + (item.status || "agendado")}
-                  />
-                ))
-              ) : (
-                <p className="text-muted small">Nenhuma consulta hoje.</p>
-              )}
-
-              <div className="mt-4">
-                <h6 className="fw-bold mb-2">Próximos atendimentos</h6>
-
-                {upcomingConsultations.length ? (
-                  upcomingConsultations.map((item) => (
-                    <TimeRow
-                      key={item.id}
-                      time={formatTime(item.hora)}
-                      title={getPatientName(item)}
-                      subtitle={formatDateBR(item.data)}
-                      icon={CalendarPlus}
-                    />
-                  ))
-                ) : (
-                  <p className="text-muted small">
-                    Nenhuma consulta futura registrada.
-                  </p>
-                )}
-              </div>
-            </>
-          )}
-
-          {activePanel === "commitments" &&
-            (personalToday.length ? (
-              personalToday.map((item) => (
-                <TimeRow
-                  key={item.id}
-                  time={formatTime(item.hora)}
-                  title={getCommitmentTitle(item)}
-                  subtitle="Compromisso pessoal"
-                  icon={Clock3}
-                />
-              ))
-            ) : (
-              <p className="text-muted small mb-0">Nenhum compromisso hoje.</p>
-            ))}
-
-          {activePanel === "birthdays" &&
-            (birthdays.length ? (
-              birthdays.map((client) => (
-                <TimeRow
-                  key={client.id}
-                  time="Hoje"
-                  title={client.nome}
-                  subtitle="Aniversário"
-                  icon={Cake}
-                />
-              ))
-            ) : (
-              <p className="text-muted small mb-0">Nenhum aniversário hoje.</p>
-            ))}
-        </div>
-      )}
-
-      {/* ============================================= */}
-      {/* CHARTS */}
-      {/* ============================================= */}
-
-      <div className="row g-3 mb-3">
+      {painelSimplesPF === "estatisticas" && <>
+<div className="row g-3 mb-3">
         <div className="col-12 col-lg-6">
           <div className="pf-card">
             <SectionHeading
@@ -1554,7 +1306,7 @@ export default function Dashboard() {
           </div>
         </div>
 
-       
+
 <div className="col-12 col-lg-6">
   <div className="pf-card">
     <SectionHeading
@@ -1693,492 +1445,11 @@ export default function Dashboard() {
       {/* REACTIVATION CAMPAIGNS */}
       {/* ============================================= */}
 
-      <section className="pf-card">
-        <div className="pf-campaign-header">
-          <div className="d-flex align-items-center justify-content-between flex-wrap gap-3">
-            <div className="d-flex align-items-center gap-3">
-              <div
-                className="pf-section-icon"
-                style={{
-                  width: 49,
-                  height: 49,
-                  background: "#D1FAE5",
-                }}
-              >
-                <Megaphone size={23} />
-              </div>
 
-              <div>
-                <div
-                  className="d-flex align-items-center gap-2 mb-1"
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 800,
-                    color: COLORS.primary,
-                    letterSpacing: 1,
-                    textTransform: "uppercase",
-                  }}
-                >
-                  <Sparkles size={13} />
-                  Relacionamento com pacientes
-                </div>
-
-                <h5 className="pf-section-title mb-1">
-                  Campanhas de reativação
-                </h5>
-
-                <p className="pf-section-subtitle">
-                  Recupere oportunidades com uma comunicação personalizada e
-                  responsável.
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              className="pf-button pf-button-primary"
-              onClick={() => setCampaignOpen((previous) => !previous)}
-              aria-expanded={campaignOpen}
-            >
-              <Megaphone size={17} />
-
-              {campaignOpen ? "Fechar campanha" : "Criar campanha"}
-
-              {campaignOpen ? (
-                <ChevronUp size={16} />
-              ) : (
-                <ChevronDown size={16} />
-              )}
-            </button>
-          </div>
-        </div>
-
-        <div className="pf-notice pf-notice-info mt-3">
-          <ShieldCheck size={19} style={{ flexShrink: 0 }} />
-
-          <div>
-            <strong>Comunicação segura</strong>
-            <div>
-              O ProFlex só permite selecionar pacientes com situação ativa,
-              consentimento registrado para o canal escolhido e revisão
-              individual concluída. A informação de falecimento ou
-              hospitalização precisa estar atualizada no cadastro.
-            </div>
-          </div>
-        </div>
-
-        {campaignOpen && (
-          <div className="mt-4">
-            {/* CONFIGURATION */}
-
-            <div className="row g-3 mb-4">
-              <div className="col-12 col-md-4">
-                <label className="pf-field-label" htmlFor="pf-inactive-days">
-                  Sem atendimento há
-                </label>
-
-                <select
-                  id="pf-inactive-days"
-                  className="pf-input"
-                  value={inactiveDays}
-                  onChange={(event) => {
-                    setInactiveDays(Number(event.target.value));
-                    resetSelection();
-                  }}
-                >
-                  <option value={60}>60 dias</option>
-                  <option value={90}>90 dias</option>
-                  <option value={120}>120 dias</option>
-                </select>
-              </div>
-
-              <div className="col-12 col-md-4">
-                <label className="pf-field-label" htmlFor="pf-recipient-limit">
-                  Limite de pacientes
-                </label>
-
-                <select
-                  id="pf-recipient-limit"
-                  className="pf-input"
-                  value={recipientLimit}
-                  onChange={(event) => {
-                    setRecipientLimit(Number(event.target.value));
-                    resetSelection();
-                  }}
-                >
-                  <option value={5}>5 pacientes</option>
-                  <option value={10}>10 pacientes</option>
-                  <option value={20}>20 pacientes</option>
-                  <option value={50}>50 pacientes</option>
-                </select>
-              </div>
-
-              <div className="col-12 col-md-4">
-                <label className="pf-field-label" htmlFor="pf-channel">
-                  Canal de envio
-                </label>
-
-                <select
-                  id="pf-channel"
-                  className="pf-input"
-                  value={channel}
-                  onChange={(event) => {
-                    setChannel(event.target.value);
-                    resetSelection();
-                  }}
-                >
-                  <option value="email">E-mail</option>
-                  <option value="whatsapp">WhatsApp</option>
-                  <option value="both">E-mail e WhatsApp</option>
-                </select>
-              </div>
-            </div>
-
-            {/* STATS */}
-
-            <div className="row g-3 mb-4">
-              <div className="col-12 col-md-4">
-                <div className="pf-mini-stat">
-                  <div className="pf-mini-stat-value">{candidates.length}</div>
-                  <div className="pf-mini-stat-label">
-                    Pacientes sem atendimento
-                  </div>
-                </div>
-              </div>
-
-              <div className="col-12 col-md-4">
-                <div className="pf-mini-stat" style={{ background: "#ECFDF5" }}>
-                  <div
-                    className="pf-mini-stat-value"
-                    style={{ color: COLORS.primary }}
-                  >
-                    {eligibleCandidates.length}
-                  </div>
-                  <div className="pf-mini-stat-label">Aptos para revisão</div>
-                </div>
-              </div>
-
-              <div className="col-12 col-md-4">
-                <div className="pf-mini-stat" style={{ background: "#EFF6FF" }}>
-                  <div
-                    className="pf-mini-stat-value"
-                    style={{ color: COLORS.blue }}
-                  >
-                    {selectedRecipients.length}
-                  </div>
-                  <div className="pf-mini-stat-label">
-                    Selecionados e revisados
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* PATIENT SEARCH */}
-
-            <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
-              <div>
-                <h6 className="fw-bold mb-1">Selecionar destinatários</h6>
-
-                <p className="pf-section-subtitle">
-                  Confira individualmente antes de incluir cada paciente.
-                </p>
-              </div>
-
-              <div style={{ minWidth: 230 }}>
-                <div className="position-relative">
-                  <Search
-                    size={17}
-                    color="#94A3B8"
-                    style={{
-                      position: "absolute",
-                      top: 12,
-                      left: 12,
-                    }}
-                  />
-
-                  <input
-                    type="search"
-                    className="pf-input"
-                    style={{ paddingLeft: 39 }}
-                    placeholder="Pesquisar paciente"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* PATIENT LIST */}
-
-            <div className="pf-candidate-list">
-              {filteredCandidates.length ? (
-                filteredCandidates.map((client) => {
-                  const id = String(client.id);
-                  const check = eligibility(client);
-
-                  const reviewed = reviewedIds.includes(id);
-
-                  const selected = selectedIds.includes(id);
-
-                  return (
-                    <div className="pf-candidate" key={id}>
-                      <div className="d-flex align-items-start gap-3">
-                        <div
-                          className="pf-section-icon"
-                          style={{
-                            background: "#F1F5F9",
-                            color: "#64748B",
-                            width: 40,
-                            height: 40,
-                          }}
-                        >
-                          <UserRound size={19} />
-                        </div>
-
-                        <div className="flex-grow-1">
-                          <div className="pf-candidate-name">
-                            {client.nome || "Sem nome"}
-                          </div>
-
-                          <div className="pf-candidate-detail">
-                            Último atendimento:{" "}
-                            {client.lastAttendance?.toLocaleDateString(
-                              "pt-BR",
-                            ) || "Não informado"}
-                            {" · "}
-                            {client.daysInactive} dias
-                          </div>
-
-                          <div
-                            className="d-flex align-items-center gap-2 mt-2"
-                            style={{
-                              fontSize: 12,
-                              color: check.allowed
-                                ? COLORS.primary
-                                : COLORS.amber,
-                            }}
-                          >
-                            {check.allowed ? (
-                              <BadgeCheck size={15} />
-                            ) : (
-                              <CircleAlert size={15} />
-                            )}
-
-                            {check.label}
-                          </div>
-
-                          {check.allowed && (
-                            <label
-                              className="d-flex align-items-start gap-2 mt-3"
-                              style={{
-                                fontSize: 12,
-                                cursor: "pointer",
-                                color: "#475569",
-                              }}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={reviewed}
-                                onChange={() => toggleReviewed(id)}
-                              />
-                              Confirmei que a situação do paciente está
-                              atualizada e que o contato é apropriado.
-                            </label>
-                          )}
-                        </div>
-
-                        <input
-                          type="checkbox"
-                          aria-label={`Selecionar ${client.nome}`}
-                          checked={selected}
-                          disabled={
-                            !check.allowed ||
-                            !reviewed ||
-                            (!selected && selectedIds.length >= recipientLimit)
-                          }
-                          onChange={() => toggleSelected(id)}
-                        />
-                      </div>
-                    </div>
-                  );
-                })
-              ) : (
-                <div className="pf-empty">
-                  <UsersRound size={30} />
-                  Nenhum paciente encontrado para esse filtro.
-                </div>
-              )}
-            </div>
-
-            {/* MESSAGE */}
-
-            <div className="mt-4">
-              <div className="d-flex align-items-center gap-2 mb-2">
-                <MessageCircle size={19} color={COLORS.primary} />
-
-                <h6 className="fw-bold mb-0">Mensagem da promoção</h6>
-              </div>
-
-              <p className="pf-section-subtitle mb-3">
-                Utilize o modelo ou escreva sua própria oferta.
-              </p>
-
-              <textarea
-                className="pf-input"
-                rows={5}
-                maxLength={1000}
-                value={message}
-                onChange={(event) => {
-                  setMessage(event.target.value);
-                  setConfirmSend(false);
-                }}
-              />
-
-              <div
-                className="text-end mt-1"
-                style={{
-                  fontSize: 12,
-                  color: "#94A3B8",
-                }}
-              >
-                {message.length}/1000 caracteres
-              </div>
-            </div>
-
-            {/* PREVIEW */}
-
-            <div className="mt-3">
-              <h6 className="fw-bold mb-3">Resumo da campanha</h6>
-
-              <div
-                className="p-3"
-                style={{
-                  background: "#F8FAFC",
-                  border: "1px solid #E5EDF1",
-                  borderRadius: 12,
-                }}
-              >
-                <div className="d-flex align-items-center gap-2 mb-2">
-                  <UsersRound size={16} color={COLORS.primary} />
-
-                  <strong style={{ fontSize: 13 }}>
-                    {selectedRecipients.length} destinatário(s)
-                  </strong>
-                </div>
-
-                <div className="d-flex align-items-center gap-2">
-                  {channel === "email" ? (
-                    <Mail size={16} color={COLORS.blue} />
-                  ) : channel === "whatsapp" ? (
-                    <MessageCircle size={16} color={COLORS.primary} />
-                  ) : (
-                    <CheckCheck size={16} color={COLORS.primary} />
-                  )}
-
-                  <span
-                    style={{
-                      fontSize: 13,
-                      color: "#64748B",
-                    }}
-                  >
-                    {channel === "email"
-                      ? "Envio por e-mail"
-                      : channel === "whatsapp"
-                        ? "Envio por WhatsApp"
-                        : "Envio por e-mail e WhatsApp"}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* SAFETY */}
-
-            <div className="pf-notice pf-notice-warning mt-3">
-              <ShieldCheck size={19} style={{ flexShrink: 0 }} />
-
-              <div>
-                <strong>Verificação obrigatória</strong>
-                <div>
-                  Não envie campanhas para pacientes falecidos, hospitalizados,
-                  com restrição de contato ou sem consentimento promocional
-                  válido. O sistema não descobre automaticamente falecimentos ou
-                  internações. A verificação deve ocorrer antes do envio.
-                </div>
-              </div>
-            </div>
-
-            {/* FINAL CONFIRMATION */}
-
-            <label
-  className="pf-campaign-confirm d-flex align-items-start gap-2 mt-4"
-  style={{
-    fontSize: 13,
-    cursor: "pointer",
-  }}
->
-              <input
-                type="checkbox"
-                checked={confirmSend}
-                onChange={(event) => setConfirmSend(event.target.checked)}
-              />
-
-              <span>
-                Confirmo que revisei os destinatários, o conteúdo da campanha e
-                as autorizações para os canais selecionados.
-              </span>
-            </label>
-
-            <div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mt-4">
-              <div
-                style={{
-                  fontSize: 12,
-                  color: "#718096",
-                }}
-              >
-                <ShieldCheck size={16} className="me-2" />
-                Envio sujeito à integração segura dos canais.
-              </div>
-
-              <button
-                type="button"
-                className="pf-button pf-button-primary"
-                disabled={
-                  sending ||
-                  !confirmSend ||
-                  !message.trim() ||
-                  selectedRecipients.length === 0
-                }
-                onClick={sendCampaign}
-              >
-                <Send size={17} />
-
-                {sending
-                  ? "Processando..."
-                  : `Enviar para ${selectedRecipients.length} selecionado(s)`}
-              </button>
-            </div>
-
-            {feedback && (
-              <div
-                role="status"
-                className={`pf-notice mt-3 ${
-                  feedback.type === "success"
-                    ? "pf-notice-info"
-                    : "pf-notice-error"
-                }`}
-              >
-                {feedback.type === "success" ? (
-                  <Check size={19} />
-                ) : (
-                  <CircleAlert size={19} />
-                )}
-
-                <span>{feedback.text}</span>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
+      </>}
+      <div hidden={painelSimplesPF!=="promocoes"}>
+        <CampanhasAssistidasPF clients={clients} />
+      </div>
     </div>
   );
 }
