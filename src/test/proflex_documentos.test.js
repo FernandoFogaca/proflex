@@ -70,7 +70,7 @@ async function call(handler, body, token = 'a', method = 'POST') {
 const operation = (acao, extra = {}) => ({ acao, pacienteId: patient, ...extra });
 
 beforeEach(() => {
-  state.records.clear(); state.assets.clear(); state.calls.length = 0; state.archiveAuthTime = undefined;
+  state.records.clear(); state.assets.clear(); state.calls.length = 0; state.archiveAuthTime = undefined; state.pdfDownloadStatus = undefined;
   state.records.set(patientPath, { nome: 'Paciente ficticio' });
   state.user = user('a');
   vi.stubEnv('CLOUDINARY_CLOUD_NAME', 'test-cloud');
@@ -95,6 +95,13 @@ beforeEach(() => {
       const metadata = { public_id: id, type: 'authenticated', resource_type: image?'image':'raw', bytes: bytes.length, ...(image?{format:'png'}:{}) };
       state.assets.set(id, { bytes, metadata });
       return new Response(JSON.stringify(metadata), { status: 200 });
+    }
+    if (String(url).startsWith('https://api.cloudinary.com/test/download/')) {
+      expect(opts.redirect).toBe('error');
+      const id = decodeURIComponent(new URL(url).pathname.split('/').pop());
+      const asset = state.assets.get(id);
+      if (!asset || state.pdfDownloadStatus) return new Response(null,{status:state.pdfDownloadStatus || 404});
+      return new Response(asset.bytes,{status:200,headers:{'content-type':'application/pdf'}});
     }
     throw new Error('Unexpected request: network disabled by test');
   });
@@ -294,5 +301,31 @@ describe('ProFlex | non-destructive clinical archive (simulated integrations)', 
   });
   it('requires reactivation of an archived patient before changing consultation status',async()=>{
     seed();await call(arquivo,pedido('paciente','arquivar'));expect((await call(arquivo,pedido('consultas','arquivar',[c2.id]))).status).toBe(409);expect(state.records.get(patientPath).consultasArquivadasPF).toBeUndefined();expect(eventos()).toHaveLength(1);
+  });
+});
+
+// Files below deliberately bypass browser-side checks to exercise the server.
+describe('ProFlex | server-side PDF validation (simulated protected download)',()=>{
+  const fakeId='2f4d781e-2f2a-4cf2-8b2a-102030405060';
+  const path=`proflex-exames/a/${patient}/${fakeId}.pdf`;
+  const req=()=>operation('confirmar',{publicId:path,resourceType:'raw',categoria:'exame',tipoExame:'Exame fictício',dataExame:'2026-12-09',nomeArquivo:'test.pdf'});
+  function seed(bytes,metadata={}) {state.assets.set(path,{bytes,metadata:{public_id:path,resource_type:'raw',type:'authenticated',bytes:bytes.length,...metadata}});}
+  it('accepts a structurally valid PDF with no Cloudinary format metadata',async()=>{
+    seed(new Uint8Array(await pdf().arrayBuffer()));expect((await call(arquivo,req())).status).toBe(200);expect(state.records.has(docPath(fakeId))).toBe(true);
+  });
+  it.each(['not a PDF','%PDF-1.7\ntruncated','%PDF-1.7\nfake\nstartxref\n9\n%%EOF','%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\nstartxref\n999999\n%%EOF'])('rejects spoofed or truncated contents: %s',async raw=>{
+    seed(new TextEncoder().encode(raw));expect((await call(arquivo,req())).status).toBe(400);expect(state.records.has(docPath(fakeId))).toBe(false);
+  });
+  it('rejects a mismatch between downloaded bytes and metadata size',async()=>{
+    const bytes=new Uint8Array(await pdf().arrayBuffer());seed(bytes,{bytes:bytes.length-1});expect((await call(arquivo,req())).status).toBe(400);expect(state.records.has(docPath(fakeId))).toBe(false);
+  });
+  it('rejects metadata over the maximum before downloading',async()=>{
+    seed(new Uint8Array([0]),{bytes:10485761});const before=state.calls.length;expect((await call(arquivo,req())).status).toBe(400);expect(state.calls.length).toBe(before);
+  });
+  it('fails closed when the protected download is unavailable',async()=>{
+    seed(new Uint8Array(await pdf().arrayBuffer()));state.pdfDownloadStatus=503;expect((await call(arquivo,req())).status).toBe(500);expect(state.records.has(docPath(fakeId))).toBe(false);
+  });
+  it('denies a foreign account before requesting the PDF bytes',async()=>{
+    seed(new Uint8Array(await pdf().arrayBuffer()));const before=state.calls.length;expect((await call(arquivo,req(),'b')).status).toBe(403);expect(state.calls.length).toBe(before);
   });
 });

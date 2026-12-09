@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { verificarPdfRemotoPF } from "../../src/services/validacaoPdfServidor.js";
 import { validarPedidoArquivoPF, arquivoClinicoRecentePF, planearArquivoPF } from "../../src/services/arquivoClinicoEstado.js";
 
 import { v2 as cloudinary } from "cloudinary";
@@ -425,6 +426,14 @@ export default async function handler(req, res) {
         return res.status(400).json({
           erro: "O arquivo recebido não é permitido.",
         });
+      }
+
+      // Confirm the protected remote contents before creating any clinical reference.
+      if (resourceType === "raw") {
+        etapaDiagnostico = "validacao-pdf";
+        if (!(await verificarPdfRemotoPF(cloudinary, publicId, remoto.bytes))) {
+          return res.status(400).json({ erro: "PDF inválido, incompleto ou com estrutura não reconhecida." });
+        }
       }
 
       const exameId = validarCaminho(
