@@ -32,7 +32,7 @@ vi.mock('firebase-admin/firestore', () => {
     }
   });
   return { FieldValue: { serverTimestamp: timestamp }, getFirestore: () => ({ collection: name => ref(name), async runTransaction(fn) {
-    return fn({ get: r => r.get(), update: (r, data) => r.update(data) });
+    return fn({ get: r => r.get(), update: (r, data) => r.update(data), create: (r,data) => r.create(data) });
   } }) };
 });
 vi.mock('cloudinary', () => ({ v2: {
@@ -48,7 +48,7 @@ vi.mock('cloudinary', () => ({ v2: {
 
 import arquivo from '../../api/exames/arquivo.js';
 import assinar from '../../api/exames/assinar-upload.js';
-import { guardarDocumentoClinicoPF, listarDocumentosClinicosPF, abrirDocumentoClinicoPF, cancelarDocumentoClinicoPF, listarExames, contarAnexosPaciente, salvarExame, lerPerfilDocumentosPF, salvarPerfilDocumentosPF } from '../services/exames.js';
+import { guardarDocumentoClinicoPF, listarDocumentosClinicosPF, abrirDocumentoClinicoPF, cancelarDocumentoClinicoPF, listarExames, contarAnexosPaciente, salvarExame, lerPerfilDocumentosPF, salvarPerfilDocumentosPF, guardarFotoPerfilPF, abrirFotoPerfilPF } from '../services/exames.js';
 import { conflitoAgendamentoPF, situacaoCompromissoPF, proximosPF } from '../services/compromissosHorario.js';
 
 const patient = 'paciente-ficticio';
@@ -83,7 +83,7 @@ beforeEach(() => {
       const r = await call(url.endsWith('arquivo') ? arquivo : assinar, JSON.parse(opts.body), opts.headers.Authorization.slice(7));
       return new Response(JSON.stringify(r.json), { status: r.status, headers: { 'content-type': 'application/json' } });
     }
-    if (url === 'https://api.cloudinary.com/v1_1/test-cloud/raw/upload') {
+    if (['https://api.cloudinary.com/v1_1/test-cloud/raw/upload','https://api.cloudinary.com/v1_1/test-cloud/image/upload'].includes(url)) {
       const form = opts.body;
       expect(form.get('signature')).toBe('test-signature');
       expect(form.get('type')).toBe('authenticated');
@@ -91,7 +91,8 @@ beforeEach(() => {
       const id = form.get('public_id');
       const bytes = new Uint8Array(await form.get('file').arrayBuffer());
       // Raw PDFs may have no format attribute in Cloudinary metadata.
-      const metadata = { public_id: id, type: 'authenticated', resource_type: 'raw', bytes: bytes.length };
+      const image = url.includes('/image/');
+      const metadata = { public_id: id, type: 'authenticated', resource_type: image?'image':'raw', bytes: bytes.length, ...(image?{format:'png'}:{}) };
       state.assets.set(id, { bytes, metadata });
       return new Response(JSON.stringify(metadata), { status: 200 });
     }
@@ -203,5 +204,48 @@ describe('ProFlex | scheduling regression', () => {
     expect(situacaoCompromissoPF(compromisso,at('14:00')).key).toBe('andamento');
     expect(situacaoCompromissoPF(compromisso,at('15:00')).key).toBe('atrasado');
     expect(proximosPF(compromisso,at('15:00'))).toBe(false);
+  });
+});
+
+
+describe('ProFlex | private profile photos (simulated integrations)',()=>{
+  const photo=()=>new File([Uint8Array.from([137,80,78,71,13,10,26,10,0])],'test.png',{type:'image/png'});
+  it('stores the photo in the protected collection and updates only the patient reference',async()=>{
+    const id=await guardarFotoPerfilPF(patient,photo());
+    expect(state.records.get(patientPath)).toMatchObject({fotoPerfilId:id});
+    expect(state.records.get(docPath(id))).toMatchObject({estado:'perfil',categoria:'foto_perfil',cloudResourceType:'image'});
+    expect(state.records.get(patientPath).fotoPerfilUrl).toBeUndefined();
+    expect(await abrirFotoPerfilPF(patient,id)).toContain('signature=test');
+  });
+  it('excludes profile photos from clinical lists and counts',async()=>{
+    await guardarFotoPerfilPF(patient,photo());
+    expect(await listarExames(patient)).toEqual([]);
+    expect(await contarAnexosPaciente(patient)).toEqual({fotos:0,exames:0});
+  });
+  it('denies access from a foreign account even if patient ids match',async()=>{
+    const id=await guardarFotoPerfilPF(patient,photo());
+    state.records.set(`usuarios/b/pacientes/${patient}`,{fotoPerfilId:id});
+    state.user=user('b');await expect(abrirFotoPerfilPF(patient,id)).rejects.toThrow();
+  });
+  it('preserves the previous image but only authorises the active profile photo',async()=>{
+    const old=await guardarFotoPerfilPF(patient,photo());const current=await guardarFotoPerfilPF(patient,photo());
+    expect(state.assets.size).toBe(2);expect(state.records.has(docPath(old))).toBe(true);
+    await expect(abrirFotoPerfilPF(patient,old)).rejects.toThrow();
+    expect(await abrirFotoPerfilPF(patient,current)).toContain('signature=test');
+  });
+  it('rejects generic exam operations on profile photos',async()=>{
+    const id=await guardarFotoPerfilPF(patient,photo());
+    for(const acao of ['abrir','excluir','vincular'])expect((await call(arquivo,operation(acao,{exameId:id}))).status).toBe(403);
+    expect(state.assets.size).toBe(1);
+  });
+  it('rejects non-image files and spoofed PNG contents before upload',async()=>{
+    await expect(guardarFotoPerfilPF(patient,new File(['%PDF-'],'test.pdf',{type:'application/pdf'}))).rejects.toThrow();
+    await expect(guardarFotoPerfilPF(patient,new File(['fake'],'test.png',{type:'image/png'}))).rejects.toThrow();
+    expect(state.calls).toHaveLength(0);
+  });
+  it('does not continue the upload under a different authenticated session',async()=>{
+    const u=user('a');u.getIdToken=async()=>{state.user=user('b');return 'a';};state.user=u;
+    await expect(guardarFotoPerfilPF(patient,photo())).rejects.toThrow();
+    expect(state.calls).toHaveLength(0);
   });
 });

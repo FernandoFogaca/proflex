@@ -1,3 +1,4 @@
+import FotoPerfilProtegida from "../components/FotoPerfilProtegida.jsx";
 import CarregamentoPF, { FotoCarregandoPF, prepararJanelaPF } from "../components/CarregamentoPF.jsx";
 // PF_CARREGAMENTO_CLINICO_V1
 import { auth as authPerfilPF } from "../services/firebase.js";
@@ -1492,11 +1493,7 @@ export default function Prontuario() {
                   onClick={() => selecionarPaciente(item)}
                 >
                   <span className="pfp-result-photo">
-                    {item.fotoPerfilUrl ? (
-                      <img src={item.fotoPerfilUrl} alt="" />
-                    ) : (
-                      iniciais || <Icon name="user" />
-                    )}
+                    <FotoPerfilProtegida paciente={item} fallback={iniciais || <Icon name="user" />} />
                   </span>
 
                   <span style={{ flex: 1 }}>
@@ -1549,18 +1546,12 @@ export default function Prontuario() {
           <section className="pfp-patient">
             <div className="pfp-profile">
               <div className="pfp-photo">
-                {paciente.fotoPerfilUrl ? (
-                  <img
-                    src={paciente.fotoPerfilUrl}
-                    alt={`Foto de ${paciente.nome}`}
-                  />
-                ) : (
-                  <Icon name="user" size={39} />
-                )}
+                <FotoPerfilProtegida paciente={paciente} fallback={<Icon name="user" size={39} />} alt="Foto de perfil do paciente" />
               </div>
 
               <div>
                 <h2>{paciente.nome}</h2>
+                {paciente.fotoPerfilUrl && !paciente.fotoPerfilId && <small className="text-muted d-block">Foto antiga preservada. Envie uma nova foto JPG ou PNG para usar o acesso protegido.</small>}
 
                 <p>
                   {paciente.telefone || "Sem telefone"}

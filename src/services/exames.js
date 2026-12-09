@@ -60,14 +60,18 @@ async function medirExames(etapa, tarefa) {
   }
 }
 
-async function chamarApi(caminho, dados) {
+async function chamarApi(caminho, dados, usuarioOriginal = usuarioAutenticado()) {
   const etapa = caminho.endsWith("assinar-upload") ? "autorizar" : (dados.acao || "api");
-  return medirExames(etapa, () => executarApi(caminho, dados));
+  return medirExames(etapa, () => executarApi(caminho, dados, usuarioOriginal));
 }
 
-async function executarApi(caminho, dados) {
-  const usuario = usuarioAutenticado();
+function confirmarSessaoPF(usuario) {
+  if (usuarioAutenticado() !== usuario) throw new Error("Sessão alterada. Entre novamente.");
+}
+async function executarApi(caminho, dados, usuario) {
+  confirmarSessaoPF(usuario);
   const token = await medirExames("token Firebase", () => usuario.getIdToken());
+  confirmarSessaoPF(usuario);
   const resposta = await fetch(caminho, {
     method: "POST",
     cache: "no-store",
@@ -82,6 +86,7 @@ async function executarApi(caminho, dados) {
     throw new Error("API de exames indisponível. Use uma implantação com funções da Vercel (não apenas npm run dev). ");
   }
   const resultado = await resposta.json();
+  confirmarSessaoPF(usuario);
   if (!resposta.ok) {
     throw new Error(resultado.erro || "Erro de comunicação com o servidor.");
   }
@@ -128,6 +133,7 @@ export function acompanharExames(pacienteId, receber, falhar) {
 }
 
 export async function salvarExame(pacienteId, dados) {
+  const usuarioOriginal = usuarioAutenticado();
   const paciente = pacienteValido(pacienteId);
   const arquivo = dados?.arquivo;
   validarArquivoExame(arquivo);
@@ -139,9 +145,9 @@ export async function salvarExame(pacienteId, dados) {
   const origem = String(dados.origem || "").trim();
   const observacoes = String(dados.observacoes || "").trim();
   const consultaId = String(dados.consultaId || "");
-  if (!["exame", "foto_clinica", "documento"].includes(categoria)) throw new Error("Categoria de anexo inválida.");
+  if (!["exame", "foto_clinica", "documento", "foto_perfil"].includes(categoria)) throw new Error("Categoria de anexo inválida.");
   if (categoria === "documento" && arquivo.type !== "application/pdf") throw new Error("O documento deve ser PDF.");
-  if (categoria === "foto_clinica" && !arquivo.type.startsWith("image/")) throw new Error("A fotografia clínica deve ser uma imagem.");
+  if (["foto_clinica", "foto_perfil"].includes(categoria) && !arquivo.type.startsWith("image/")) throw new Error("A fotografia clínica deve ser uma imagem.");
   if (!tipoExame || tipoExame.length > 100) throw new Error("Informe o tipo de exame.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dataExame)) throw new Error("Informe a data do exame.");
   if (origem.length > 150 || observacoes.length > 2000) throw new Error("Dados do exame muito extensos.");
@@ -150,7 +156,7 @@ export async function salvarExame(pacienteId, dados) {
   const assinatura = await chamarApi("/api/exames/assinar-upload", {
     pacienteId: paciente,
     tipoArquivo: arquivo.type,
-  });
+  }, usuarioOriginal);
   if (!["image", "raw"].includes(assinatura.resourceType)) {
     throw new Error("O servidor devolveu um tipo de arquivo inválido.");
   }
@@ -162,6 +168,7 @@ export async function salvarExame(pacienteId, dados) {
     form.append(chave, String(valor));
   }
 
+  confirmarSessaoPF(usuarioOriginal);
   const resposta = await medirExames("upload Cloudinary", () => fetch(
     `https://api.cloudinary.com/v1_1/${encodeURIComponent(assinatura.cloudName)}/${assinatura.resourceType}/upload`,
     { method: "POST", body: form }
@@ -182,7 +189,7 @@ export async function salvarExame(pacienteId, dados) {
     resourceType: retorno.resource_type,
     categoria, tipoExame, dataExame, origem, observacoes, consultaId,
     nomeArquivo: arquivo.name.slice(0, 180),
-  });
+  }, usuarioOriginal);
   return finalizado.id;
 }
 
@@ -262,4 +269,19 @@ export async function salvarPerfilDocumentosPF(perfil) {
   const dados = await chamarApi("/api/exames/arquivo", { acao: "salvar-perfil-documentos", perfil });
   if (!dados.perfil) throw new Error("Perfil não confirmado.");
   return dados.perfil;
+}
+
+
+function hojeFotoPF(){
+  const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+export async function guardarFotoPerfilPF(pacienteId,arquivo){
+  if(!['image/jpeg','image/png'].includes(arquivo?.type))throw new Error('Selecione uma fotografia JPG ou PNG.');
+  return salvarExame(pacienteId,{arquivo,categoria:'foto_perfil',tipoExame:'Fotografia de perfil',dataExame:hojeFotoPF(),origem:'Cadastro do paciente',consultaId:''});
+}
+export async function abrirFotoPerfilPF(pacienteId,fotoId){
+  if(!ID_VALIDO.test(String(fotoId||'')))throw new Error('Fotografia inválida.');
+  const dados=await chamarApi('/api/exames/arquivo',{acao:'abrir-foto-perfil',pacienteId:pacienteValido(pacienteId),exameId:fotoId});
+  if(typeof dados.url!=='string'||!dados.url.startsWith('https://api.cloudinary.com/'))throw new Error('Endereço de fotografia inválido.');
+  return dados.url;
 }

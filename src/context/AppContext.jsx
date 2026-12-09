@@ -8,7 +8,7 @@ import React, {
 } from "react";
 
 import { jsPDF } from "jspdf";
-import { salvarFotoTeste } from "../services/cloudinary.js";
+import { guardarFotoPerfilPF, salvarExame } from "../services/exames.js";
 
 // Firebase
 import {
@@ -890,52 +890,22 @@ await salvarConsultasNoFirebase(
   async function salvarFotoPerfil(idCliente, arquivo) {
     if (!idCliente || !arquivo) return null;
     usuarioDaConta();
-
-    const url = await salvarFotoTeste(arquivo);
+    const id = await guardarFotoPerfilPF(idCliente, arquivo);
     usuarioDaConta();
-
-    await updateClient(idCliente, {
-      fotoPerfilUrl: url,
-    });
-
-    return url;
+    return id;
   }
 
   async function salvarFotosDaConsulta(idCliente, idConsulta, arquivos) {
-    if (!idCliente || !idConsulta || !arquivos?.length) {
-      return [];
-    }
-
-    const limitar = Array.from(arquivos).slice(0, 3);
-    const urls = [];
-
-    for (const arquivo of limitar) {
+    if (!idCliente || !idConsulta || !arquivos?.length) return [];
+    const ids = [];
+    const d = new Date();
+    const dataExame = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+    for (const arquivo of Array.from(arquivos).slice(0, 3)) {
       usuarioDaConta();
-      const url = await salvarFotoTeste(arquivo);
+      ids.push(await salvarExame(idCliente,{arquivo,categoria:"foto_clinica",tipoExame:"Fotografia clínica",dataExame,origem:"Consulta",consultaId:idConsulta}));
       usuarioDaConta();
-      urls.push(url);
     }
-
-    await salvarConsultasNoFirebase(idCliente, (consultasAtuais) => {
-      const consultaExiste = consultasAtuais.some(
-        (consulta) => consulta.id === idConsulta,
-      );
-
-      if (!consultaExiste) {
-        throw new Error("Consulta não encontrada.");
-      }
-
-      return consultasAtuais.map((consulta) =>
-        consulta.id === idConsulta
-          ? {
-              ...consulta,
-              fotos: [...(consulta.fotos || []), ...urls],
-            }
-          : consulta,
-      );
-    });
-
-    return urls;
+    return ids;
   }
   // ------------------------ CONTEXTO
 

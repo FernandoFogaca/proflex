@@ -342,8 +342,9 @@ export default async function handler(req, res) {
 
       if (
         !["image", "raw"].includes(resourceType) ||
-        !["exame", "foto_clinica", "documento"].includes(categoria) ||
-        (categoria === "foto_clinica" && resourceType !== "image") ||
+        !["exame", "foto_clinica", "documento", "foto_perfil"].includes(categoria) ||
+        (["foto_clinica", "foto_perfil"].includes(categoria) && resourceType !== "image") ||
+        (categoria === "foto_perfil" && (consultaId !== "" || tipoExame !== "Fotografia de perfil")) ||
         (categoria === "documento" && (resourceType !== "raw" || !["Relatório clínico", "Declaração de comparecimento", "Atestado de afastamento", "Receita"].includes(tipoExame) || consultaId !== "")) ||
         !validarCaminho(
           publicId,
@@ -409,7 +410,7 @@ export default async function handler(req, res) {
         resourceType
       );
 
-      await colecao.doc(exameId).create({
+      const dadosRegistro = {
         ...(categoria === "documento" ? {
           statusDocumento: "rascunho", autorDocumentoUid: usuario.uid,
           autorDocumento: String(usuario.name || usuario.email || "Conta autenticada").slice(0,200),
@@ -432,10 +433,22 @@ export default async function handler(req, res) {
         cloudPublicId: publicId,
         cloudResourceType: resourceType,
         cloudFormat: resourceType === "raw" ? "pdf" : remoto.format,
-        estado: categoria === "documento" ? "documento" : "pronto",
+        estado: categoria === "documento" ? "documento" : categoria === "foto_perfil" ? "perfil" : "pronto",
         criadoEm: FieldValue.serverTimestamp(),
         atualizadoEm: FieldValue.serverTimestamp(),
-      });
+      };
+      if (categoria === "foto_perfil") {
+        // Atualização atômica: referência e registro protegido pertencem ao mesmo paciente.
+        // Fotos anteriores são preservadas, sem exclusão automática.
+        await db.runTransaction(async tx => {
+          const atual = await tx.get(pacienteRef);
+          if (!atual.exists) throw new Error("Paciente indisponível.");
+          tx.create(colecao.doc(exameId), dadosRegistro);
+          tx.update(pacienteRef, { fotoPerfilId: exameId });
+        });
+      } else {
+        await colecao.doc(exameId).create(dadosRegistro);
+      }
 
       return res.status(200).json({
         id: exameId,
@@ -461,6 +474,20 @@ export default async function handler(req, res) {
     }
 
     const exame = registro.data();
+
+    if (acao === "abrir-foto-perfil") {
+      if (paciente.data()?.fotoPerfilId !== exameId ||
+          exame.pacienteId !== pacienteId || exame.estado !== "perfil" ||
+          exame.categoria !== "foto_perfil" || exame.cloudResourceType !== "image" ||
+          !["jpg", "jpeg", "png"].includes(exame.cloudFormat) ||
+          validarCaminho(exame.cloudPublicId, usuario.uid, pacienteId, "image") !== exameId) {
+        return res.status(403).json({ erro: "Fotografia não autorizada." });
+      }
+      const url = cloudinary.utils.private_download_url(exame.cloudPublicId, exame.cloudFormat, {
+        resource_type: "image", type: "authenticated", expires_at: Math.floor(Date.now()/1000)+120,
+      });
+      return res.status(200).json({ url });
+    }
 
     if (
       exame.pacienteId !== pacienteId ||

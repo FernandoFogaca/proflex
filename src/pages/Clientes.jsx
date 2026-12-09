@@ -1,3 +1,4 @@
+import FotoPerfilProtegida from "../components/FotoPerfilProtegida.jsx";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -660,14 +661,7 @@ export default function Clientes() {
             return (
               <article className="pf-patient" key={patient.id}>
                 <div className="pf-avatar">
-                  {patient.fotoPerfilUrl ? (
-                    <img
-                      src={patient.fotoPerfilUrl}
-                      alt=""
-                    />
-                  ) : (
-                    initials
-                  )}
+                  <FotoPerfilProtegida paciente={patient} fallback={initials} />
                 </div>
 
                 <div className="pf-patient-info">
