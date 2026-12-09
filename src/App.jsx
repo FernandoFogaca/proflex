@@ -1,8 +1,7 @@
-import { Routes, Route } from "react-router-dom";
+import { Routes, Route, Navigate } from "react-router-dom";
 import OwnerRoute from "./authentication/OwnerRoute";
 import Header from "./components/Header";
 import PageHeader from "./components/PageHeader";
-import Team from "./pages/Team.jsx";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import Cadastro from "./pages/Cadastro.jsx";
@@ -16,6 +15,7 @@ import Prontuario from "./pages/Prontuario";
 import Dashboard from "./pages/Dashboard";
 import Consulta from "./pages/Consulta";
 import AdminPremium from "./pages/AdminPremium.jsx";
+import ContaPremium from "./pages/ContaPremium.jsx";
 import { AppProvider } from "./context/AppContext.jsx";
 import ProtectedRoute from "./authentication/ProtectedRoute";
 import ProximaConsultaAviso from "./components/ProximaConsultaAviso.jsx";
@@ -62,13 +62,15 @@ export default function App() {
           }
         />
         <Route
-          path="/admin-premium"
+          path="/owner-admin"
           element={
             <OwnerRoute>
               <AdminPremium />
             </OwnerRoute>
           }
         />
+
+        <Route path="/admin-premium" element={<ProtectedRoute><ContaPremium /></ProtectedRoute>} />
 
         {/* AGENDA - WITHOUT DUPLICATE HEADER */}
 
@@ -121,9 +123,9 @@ export default function App() {
         <Route
           path="/team"
           element={
-            <OwnerRoute>
-              <Team />
-            </OwnerRoute>
+            <ProtectedRoute>
+              <Navigate to="/admin-premium" replace />
+            </ProtectedRoute>
           }
         />
 

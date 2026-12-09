@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "../services/firebase";
+import CarregamentoPF from "../components/CarregamentoPF.jsx";
 
 export default function ProtectedRoute({ children }) {
   const [status, setStatus] = useState("loading");
@@ -20,7 +21,7 @@ export default function ProtectedRoute({ children }) {
   }, []);
 
   if (status === "loading") {
-    return <p>Verificando acesso...</p>;
+    return <div className="container py-4"><CarregamentoPF texto="Verificando acesso" /></div>;
   }
 
   if (status === "unauthenticated") {

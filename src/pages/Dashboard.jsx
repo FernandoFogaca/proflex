@@ -1230,7 +1230,7 @@ export default function Dashboard() {
 
       <header className="pf-simple-header">
         <div><h1>Meu consultório</h1><p>{now.toLocaleDateString("pt-BR", {weekday:"long", day:"numeric",month:"long",year:"numeric"})}</p></div>
-        {isOwner && <button type="button" className="pf-button pf-button-light" onClick={()=>navigate("/admin-premium")}>Central Premium</button>}
+        <div className="d-flex gap-2 flex-wrap"><button type="button" className="pf-button pf-button-light" onClick={()=>navigate("/admin-premium")}>Minha administração</button>{isOwner && <button type="button" className="pf-button pf-button-light" onClick={()=>navigate("/owner-admin")}>Administração geral</button>}</div>
       </header>
       <nav className="pf-simple-nav" aria-label="Painel do consultório">
         {[{id:"hoje",label:"Hoje",Icon:CalendarDays},{id:"estatisticas",label:"Estatísticas",Icon:ChartNoAxesCombined},{id:"promocoes",label:"Promoções",Icon:Megaphone}].map(({id,label,Icon})=><button type="button" key={id} className={`pf-tab ${painelSimplesPF===id?"active":""}`} aria-pressed={painelSimplesPF===id} onClick={()=>setPainelSimplesPF(id)}><Icon size={17}/>{label}</button>)}
