@@ -60,3 +60,26 @@ export function diaLocalPF(ms) {
   const d=new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 }
+
+// PF_CONFLITOS_AGENDA_V1
+// Intervalos [inicio,fim): horarios adjacentes nao conflitam.
+// Sem profissional identificado, o evento reserva a agenda da conta.
+export function conflitoAgendamentoPF(lista, novo, ignorarId = null) {
+  if (!ativoPF(novo)) return null;
+  const intervalo = intervaloPF(novo);
+  if (!intervalo) return null;
+  const profissional = String(novo.professionalId || "").trim();
+  return (lista || []).find(item => {
+    if (!ativoPF(item) || (ignorarId != null && String(item.id) === String(ignorarId))) return false;
+    const outro = String(item.professionalId || "").trim();
+    if (profissional && outro && profissional !== outro) return false;
+    const i = intervaloPF(item);
+    return Boolean(i && intervalo.inicio < i.fim && i.inicio < intervalo.fim);
+  }) || null;
+}
+export function mensagemConflitoPF(item) {
+  const intervalo = intervaloPF(item);
+  const fim = intervalo ? new Date(intervalo.fim).toLocaleTimeString("pt-BR", {hour:"2-digit", minute:"2-digit"}) : "";
+  const data = String(item.data || "").split("-").reverse().join("/");
+  return `Horário ocupado: ${compromissoPF(item) ? "compromisso" : "consulta"} em ${data}, ${item.hora || ""}${fim ? " – " + fim : ""}. Escolha outro horário.`;
+}

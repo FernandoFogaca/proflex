@@ -20,6 +20,10 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
+  getDocsFromServer,
+  query,
+  where,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -27,6 +31,7 @@ import {
   runTransaction,
 } from "firebase/firestore";
 import { auth, db } from "../services/firebase";
+import { ativoPF, intervaloPF, diaLocalPF, conflitoAgendamentoPF, mensagemConflitoPF } from "../services/compromissosHorario.js";
 
 const AppContext = createContext(null);
 
@@ -314,7 +319,7 @@ export function AppProvider({ children }) {
     return Array.isArray(dados) ? dados : [];
   });
 
- 
+
 
   useEffect(() => {
     salvarNoNavegador("proflexProfessionals", professionals);
@@ -403,7 +408,7 @@ export function AppProvider({ children }) {
 
   async function addClient(dados) {
 
-    
+
     const duplicado = buscarPacienteDuplicado(dados);
 
     if (duplicado) {
@@ -509,6 +514,29 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
 
   // ------------------------ AGENDAMENTOS
 
+  // PF_CONFLITOS_AGENDA_V1: consulta ao servidor, sem confiar apenas na lista em memoria.
+  async function validarDisponibilidadeAgendamento(novo, ignorarId = null) {
+    if (!ativoPF(novo)) return;
+    const usuario = auth.currentUser;
+    if (!usuario) throw new Error("Usuário não autenticado.");
+    const intervalo = intervaloPF(novo);
+    if (!intervalo) throw new Error("Informe uma data e um horário válidos.");
+    const anterior = new Date(intervalo.inicio);
+    anterior.setDate(anterior.getDate() - 1);
+    const referencia = collection(db, "usuarios", usuario.uid, "agendamentos");
+    const registros = await getDocsFromServer(query(referencia,
+      where("data", ">=", diaLocalPF(anterior.getTime())),
+      where("data", "<=", diaLocalPF(intervalo.fim))));
+    if (auth.currentUser?.uid !== usuario.uid) throw new Error("Sessão alterada. Entre novamente.");
+    const lista = registros.docs.map(registro => ({...registro.data(), id:registro.id}));
+    const conflito = conflitoAgendamentoPF(lista, novo, ignorarId);
+    if (conflito) {
+      const erro = new Error(mensagemConflitoPF(conflito));
+      erro.code = "proflex/horario-ocupado";
+      throw erro;
+    }
+  }
+
   async function addAppointment(appt) {
     const registro = {
       id: novoId("apt"),
@@ -531,6 +559,8 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
       registro.id,
     );
 
+    await validarDisponibilidadeAgendamento(registro);
+    if (auth.currentUser?.uid !== usuario.uid) throw new Error("Sessão alterada.");
     await setDoc(agendamentoRef, registro);
 
     return registro;
@@ -545,6 +575,19 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
 
     const agendamentoRef = doc(db, "usuarios", usuario.uid, "agendamentos", id);
 
+    // Cancelar/concluir nao exige disponibilidade; mudar horario ou reabrir exige.
+    const camposAgenda = ["data", "hora", "horaFim", "duracaoMin", "professionalId", "tipo", "status"];
+    if (camposAgenda.some(campo => Object.prototype.hasOwnProperty.call(alteracoes, campo))) {
+      const anterior = await getDocFromServer(agendamentoRef);
+      if (!anterior.exists()) throw new Error("Agendamento não encontrado.");
+      const atual = anterior.data();
+      const novo = {...atual, ...alteracoes};
+      const mudouHorario = camposAgenda.filter(campo => campo !== "status").some(campo => novo[campo] !== atual[campo]);
+      if (ativoPF(novo) && (mudouHorario || !ativoPF(atual))) {
+        await validarDisponibilidadeAgendamento(novo, id);
+      }
+    }
+    if (auth.currentUser?.uid !== usuario.uid) throw new Error("Sessão alterada.");
     await updateDoc(agendamentoRef, alteracoes);
   }
 
@@ -717,7 +760,7 @@ await salvarConsultasNoFirebase(
   return consultasAtuais.filter(
     (consulta) => !idsConsultas.includes(consulta.id)
   );
-}); 
+});
   }
 
   async function deleteClient(idCliente) {
@@ -929,6 +972,7 @@ await salvarConsultasNoFirebase(
       appointments,
       setAppointments,
       addAppointment,
+      validarDisponibilidadeAgendamento,
       updateAppointment,
       deleteAppointment,
 

@@ -1,3 +1,5 @@
+import CarregamentoPF, { FotoCarregandoPF, prepararJanelaPF } from "../components/CarregamentoPF.jsx";
+// PF_CARREGAMENTO_CLINICO_V1
 import { auth as authPerfilPF } from "../services/firebase.js";
 import { lerPerfilDocumentosPF, salvarPerfilDocumentosPF } from "../services/exames.js";
 import { useRef as useDocumentoRefPF } from "react";
@@ -671,6 +673,10 @@ export default function Prontuario() {
   const [fotosCloud, setFotosCloud] = useState([]);
   const [carregandoFotosCloud, setCarregandoFotosCloud] = useState(false);
   const [erroFotosCloud, setErroFotosCloud] = useState("");
+  const [versaoFotosPF, setVersaoFotosPF] = useState(0);
+  const [fotosEscopoPF, setFotosEscopoPF] = useState(null);
+  const chaveFotosPF = `${paciente?.id || ""}:${versaoFotosPF}`;
+  const buscandoFotosPF = carregandoFotosCloud || fotosEscopoPF !== chaveFotosPF;
   const [mostrarAvisoAvaliacao, setMostrarAvisoAvaliacao] = useState(false);
   const [mostrarAtestado, setMostrarAtestado] = useState(false);
   const [dataAtestado, setDataAtestado] = useState(
@@ -746,6 +752,7 @@ export default function Prontuario() {
     }
 
     setFotosCloud([]);
+    setFotosEscopoPF(null);
     setCarregandoFotosCloud(true);
     setErroFotosCloud("");
 
@@ -761,11 +768,11 @@ export default function Prontuario() {
         if (ativo) setErroFotosCloud(error.message || "Não foi possível carregar as fotografias.");
       })
       .finally(() => {
-        if (ativo) setCarregandoFotosCloud(false);
+        if (ativo) { setFotosEscopoPF(chaveFotosPF); setCarregandoFotosCloud(false); }
       });
 
     return () => { ativo = false; };
-  }, [paciente?.id, aba]);
+  }, [paciente?.id, aba, versaoFotosPF]);
 
   const pacientesFiltrados = (clients || []).filter((item) => {
     const termo = busca.trim().toLowerCase();
@@ -1184,8 +1191,8 @@ export default function Prontuario() {
     let janela = null;
     let confirmado = false;
     try {
-      janela = window.open("about:blank", "_blank");
-      if (janela) janela.opener = null;
+      // Se o pop-up for bloqueado, o documento continua sendo salvo no histórico.
+      try { janela = prepararJanelaPF("Gerando e guardando o documento..."); } catch { janela = null; }
       const blob = doc.output("blob");
       await guardarDocumentoClinicoPF(id, blob, tipo);
       confirmado = true;
@@ -1213,11 +1220,12 @@ export default function Prontuario() {
     setMensagemDocPF(null);
     let janela = null;
     try {
-      janela = window.open("about:blank", "_blank");
-      if (!janela) throw new Error("Permita pop-ups para abrir o PDF.");
-      janela.opener = null;
+      const uidAberturaPF = authPerfilPF.currentUser?.uid;
+      janela = prepararJanelaPF("Autorizando abertura do PDF...");
       const url = await abrirDocumentoClinicoPF(idDocPF, item.id);
+      if (janela.closed || authPerfilPF.currentUser?.uid !== uidAberturaPF) { if (!janela.closed) janela.close(); return; }
       janela.location.replace(url);
+      setMensagemDocPF({ pacienteId: idDocPF, erro: false, texto: "PDF autorizado. Acompanhe a abertura ou download no navegador." });
     } catch (erro) {
       if (janela && !janela.closed) janela.close();
       setMensagemDocPF({ pacienteId: idDocPF, erro: true, texto: "Não foi possível abrir o PDF. Verifique a conexão e os pop-ups." });
@@ -1360,8 +1368,23 @@ export default function Prontuario() {
   const avaliacaoInicialConcluida =
     paciente?.avaliacaoInicialConcluida === true;
 
-  const totalConsultas =
-    consultas.length + (avaliacaoInicialConcluida && avaliacaoInicial ? 1 : 0);
+  // PF_AVALIACAO_UNICA_V1: mesma regra de inclusao usada pelos relatorios PDF.
+  // Nao oculta registros antigos sem identificacao explicita de avaliacao inicial.
+  const incluirAvaliacaoInicialPF = Boolean(
+    avaliacaoInicialConcluida && avaliacaoInicial &&
+    !consultas.some(consulta => consulta.tipo === "avaliacao-inicial" || Number(consulta.numero) === 1)
+  );
+  const totalConsultas = consultas.length + (incluirAvaliacaoInicialPF ? 1 : 0);
+  const evolucoesPF = [
+    ...consultas,
+    ...(incluirAvaliacaoInicialPF ? [{
+      ...avaliacaoInicial,
+      id: "avaliacao-inicial",
+      numero: "01",
+      dataISO: String(paciente?.avaliacaoInicialData || "").slice(0, 10),
+      tipo: "avaliacao-inicial",
+    }] : []),
+  ];
 
   const fotosClinicasLegadas = consultas.flatMap((consulta, index) =>
     (consulta.fotos || []).map((foto, fotoIndex) => ({
@@ -1377,12 +1400,14 @@ export default function Prontuario() {
 
   const fotosClinicas = [
     ...fotosClinicasLegadas,
-    ...fotosCloud.map((foto) => {
+    ...(fotosEscopoPF === chaveFotosPF ? fotosCloud : []).map((foto) => {
       const consultaRelacionada = consultas.find((consulta) => consulta.id === foto.consultaId);
       return {
         id: foto.id,
         url: foto.url || "",
-        consulta: foto.consultaId
+        consulta: foto.consultaId === "avaliacao-inicial"
+          ? "Consulta 01 — Avaliação inicial"
+          : foto.consultaId
           ? consultaRelacionada?.numero
             ? `Consulta ${consultaRelacionada.numero}`
             : "Consulta vinculada"
@@ -1515,7 +1540,7 @@ export default function Prontuario() {
           >
             <Icon name="user" size={45} />
 
-            <p style={{ marginTop: 15 }}>Nenhum paciente selecionado.</p>
+            {clienteId && clientsLoading ? <CarregamentoPF texto="Carregando prontuário"/> : clienteId && clientsError ? <p role="alert">Não foi possível carregar o prontuário. Confira a conexão.</p> : <p style={{ marginTop: 15 }}>{clienteId ? "Paciente não encontrado nesta conta." : "Nenhum paciente selecionado."}</p>}
           </div>
         </section>
       ) : (
@@ -1586,6 +1611,7 @@ export default function Prontuario() {
             </div>
           </section>
 
+          {salvandoFoto && <CarregamentoPF texto="Salvando fotografia de perfil"/>}
           {/* MENU LATERAL E CONTEÚDO */}
           <div className="pfp-layout">
             <nav className="pfp-sidebar" aria-label="Seções do prontuário">
@@ -1669,6 +1695,7 @@ export default function Prontuario() {
                     </div>
                   </div>
 
+                  {(resumoAnexosPF?.id !== resumoPacienteIdPF || resumoAnexosPF?.estado === "carregando") && <CarregamentoPF compacto texto="Atualizando contagem de fotos e exames"/>}
                   {resumoAnexosPF?.id === resumoPacienteIdPF && resumoAnexosPF?.estado === "erro" && (
                     <p className="pfp-muted" role="status">Não foi possível consultar a quantidade de anexos. Atualize a página para tentar novamente.</p>
                   )}
@@ -1695,13 +1722,9 @@ export default function Prontuario() {
                       </div>
 
                       <div className="pfp-count">
-                        {consultas.filter((consulta) =>
+                        {evolucoesPF.filter((consulta) =>
                           consulta.evolucao?.trim(),
-                        ).length +
-                          (avaliacaoInicialConcluida &&
-                          avaliacaoInicial?.evolucao?.trim()
-                            ? 1
-                            : 0)}
+                        ).length}
                       </div>
                     </div>
                   </div>
@@ -1840,7 +1863,7 @@ export default function Prontuario() {
                     Consulte os atendimentos realizados.
                   </p>
 
-                  {avaliacaoInicialConcluida && avaliacaoInicial && (
+                  {incluirAvaliacaoInicialPF && (
                     <button
                       type="button"
                       className="pfp-record pfp-record-button"
@@ -1863,7 +1886,7 @@ export default function Prontuario() {
                   )}
 
                   {!consultas.length ? (
-                    <p className="pfp-muted">Nenhuma consulta registrada.</p>
+                    incluirAvaliacaoInicialPF ? null : <p className="pfp-muted">Nenhuma consulta registrada.</p>
                   ) : (
                     [...consultas].reverse().map((consulta, index) => (
                       <button
@@ -1922,12 +1945,12 @@ export default function Prontuario() {
                     Histórico da evolução registrada nas consultas do paciente.
                   </p>
 
-                  {!consultas.some((consulta) => consulta.evolucao?.trim()) ? (
+                  {!evolucoesPF.some((consulta) => consulta.evolucao?.trim()) ? (
                     <p className="pfp-muted">
                       Nenhuma evolução clínica registrada.
                     </p>
                   ) : (
-                    [...consultas].reverse().map((consulta, index) =>
+                    [...evolucoesPF].reverse().map((consulta, index) =>
                       consulta.evolucao?.trim() ? (
                         <div className="pfp-record" key={consulta.id || index}>
                           <div
@@ -1966,13 +1989,12 @@ export default function Prontuario() {
                     Fotografias vinculadas aos atendimentos deste paciente.
                   </p>
 
-                  {carregandoFotosCloud && (
-                    <p className="pfp-muted" role="status">A carregar fotografias clínicas...</p>
-                  )}
-                  {erroFotosCloud && (
+                  <button type="button" className="pfp-secondary mb-2" disabled={buscandoFotosPF} onClick={()=>setVersaoFotosPF(v=>v+1)}>Atualizar fotos</button>
+                  {buscandoFotosPF && <CarregamentoPF texto="Carregando fotografias clínicas" detalhe="Consultando e autorizando os arquivos."/>}
+                  {!buscandoFotosPF && erroFotosCloud && (
                     <p className="text-danger" role="alert">{erroFotosCloud}</p>
                   )}
-                {!carregandoFotosCloud && !erroFotosCloud && !fotosClinicas.length ? (
+                {!buscandoFotosPF && !erroFotosCloud && !fotosClinicas.length ? (
                     <p className="pfp-muted">
                       Nenhuma fotografia clínica registrada.
                     </p>
@@ -1986,11 +2008,7 @@ export default function Prontuario() {
                         >
                           {foto.url ? (
                             <a href={foto.url} target="_blank" rel="noreferrer">
-                              <img
-                                className="pfp-clinical-photo"
-                                src={foto.url}
-                                alt={`Foto da consulta ${foto.consulta}`}
-                              />
+                              <FotoCarregandoPF className="pfp-clinical-photo" src={foto.url} alt={`Foto da consulta ${foto.consulta}`}/>
                             </a>
                           ) : (
                             <p className="pfp-muted">
@@ -2023,7 +2041,7 @@ export default function Prontuario() {
                   <p className="pfp-section-subtitle">
                     Consulte, acrescente ou elimine exames e laudos deste paciente.
                   </p>
-                  {paciente && <ExamesPacienteCloud pacienteId={paciente.id} />}
+                  {paciente && <ExamesPacienteCloud key={paciente.id} pacienteId={paciente.id} />}
                 </section>
               )}
 
@@ -2103,12 +2121,12 @@ export default function Prontuario() {
                   <div className="pfp-divider" />
                   <h3 className="pfp-section-title" style={{fontSize: 20}}>Histórico de documentos</h3>
                   <p className="pfp-section-subtitle">Consulte os PDFs originais gerados para este paciente. Rascunhos requerem revisão e assinatura profissional.</p>
-                  {operacaoDocPF?.pacienteId === idDocPF && <p className="pfp-muted" role="status">{operacaoDocPF.texto}</p>}
+                  {operacaoDocPF?.pacienteId === idDocPF && <CarregamentoPF key={operacaoDocPF.texto} texto={operacaoDocPF.texto.replace(/\.+$/, "")} detalhe="Aguarde a conclusão da operação."/>}
                   {mensagemDocPF?.pacienteId === idDocPF && <p role={mensagemDocPF.erro ? "alert" : "status"} className={mensagemDocPF.erro ? "text-danger" : "text-success"}>{mensagemDocPF.texto}</p>}
                   {erroDocPF ? (
                     <div className="pfp-record" role="alert">{erroDocPF} <button type="button" className="pfp-secondary" disabled={ocupadoDocPF} onClick={() => setVersaoDocPF(v => v + 1)}>Tentar novamente</button></div>
                   ) : listaDocPF === null ? (
-                    <p className="pfp-muted" role="status">Carregando documentos...</p>
+                    <CarregamentoPF texto="Carregando histórico de documentos"/>
                   ) : listaDocPF.length === 0 ? (
                     <p className="pfp-muted">Nenhum documento registrado.</p>
                   ) : listaDocPF.map(item => (
@@ -2276,6 +2294,7 @@ export default function Prontuario() {
                 onClick={(event) => event.stopPropagation()}
               >
                 <h3>Novo atestado</h3>
+                {operacaoDocPF?.pacienteId === idDocPF && <CarregamentoPF texto="Preparando e salvando documento"/>}
 
                 <p className="pfp-muted">Paciente: {paciente.nome}</p>
 

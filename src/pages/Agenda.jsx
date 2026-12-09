@@ -327,7 +327,7 @@ export default function Agenda() {
 
   function matchesProfessional(item) {
     if (professionalFilter === "todos") return true;
-    return String(item.professionalId || "") === professionalFilter;
+    return !item.professionalId || String(item.professionalId) === professionalFilter;
   }
 
   const filteredAppointments = useMemo(
@@ -629,17 +629,17 @@ export default function Agenda() {
   }
 
   async function updateStatus(item, status) {
-    
+
 
    try {
   await app.updateAppointment(item.id, { status });
 } catch (erro) {
   console.error("Erro ao atualizar agendamento:", erro);
-  alert("Não foi possível atualizar o status.");
+  alert(erro?.code === "proflex/horario-ocupado" ? erro.message : "Não foi possível atualizar o status.");
   return;
 }
-      
-    
+
+
 
     setAppointmentModal(null);
   }

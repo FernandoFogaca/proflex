@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { CalendarDays, Clock3, Plus, Bell, MessageCircle, CheckCircle2, Pencil, Trash2, ChevronDown, X } from "lucide-react";
 import { useApp } from "../context/AppContext.jsx";
-import { situacaoCompromissoPF, proximosPF } from "../services/compromissosHorario.js";
+import { situacaoCompromissoPF, proximosPF, conflitoAgendamentoPF, mensagemConflitoPF } from "../services/compromissosHorario.js";
 // PF_COMPROMISSOS_CORES_V1
 
 // PF_COMPROMISSOS_SIMPLES
@@ -128,11 +128,13 @@ export default function Compromissos() {
     try {
       const registro = { data:dados.data, hora:dados.hora, horaFim:dados.horaFim, duracaoMin:duracao, clienteId:null, clienteNome:`Compromisso: ${dados.titulo.trim()}`, observacoes:dados.anotacoes.trim(), tipo:"pessoal", categoria:dados.categoria, status:dados.status,
         lembreteAtivo:dados.lembreteAtivo, lembreteMinutosAntes:Number(dados.lembreteMinutosAntes), whatsappTelefone:numero, whatsappMensagem:dados.whatsappMensagem.trim() };
+      const conflito = conflitoAgendamentoPF(appointments,registro,editando);
+      if (conflito) { setErro(mensagemConflitoPF(conflito)); return; }
       if (editando) await updateAppointment(editando,registro); else await addAppointment(registro);
       setMensagem(editando ? "Alterações salvas." : "Compromisso criado.");
       setFiltro("dia"); setDia(dados.data); setBusca(""); setAberto(false); setEditando(null);
       if (params.toString()) setParams({}, {replace:true});
-    } catch { setErro("Não foi possível salvar. Confira a conexão e tente novamente."); }
+    } catch (erro) { setErro(erro?.code === "proflex/horario-ocupado" ? erro.message : "Não foi possível salvar. Confira a conexão e tente novamente."); }
     finally { lock.current=false; setSalvando(false); }
   }
   async function acao(item,tipo) {
@@ -143,7 +145,7 @@ export default function Compromissos() {
       if (tipo === "excluir") await deleteAppointment(item.id);
       else await updateAppointment(item.id,{status:tipo});
       setMensagem(tipo === "excluir" ? "Compromisso excluído." : tipo === "concluido" ? "Compromisso concluído." : "Compromisso atualizado.");
-    } catch { setMensagem("Não foi possível atualizar o compromisso. Tente novamente."); }
+    } catch (erro) { setMensagem(erro?.code === "proflex/horario-ocupado" ? erro.message : "Não foi possível atualizar o compromisso. Tente novamente."); }
     finally { locks.current.delete(item.id); setOcupados(prev => prev.filter(id => id !== item.id)); }
   }
   function abrirWhats(item) {

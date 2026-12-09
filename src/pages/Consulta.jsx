@@ -1,3 +1,5 @@
+import CarregamentoPF from "../components/CarregamentoPF.jsx";
+// PF_CARREGAMENTO_CLINICO_V1
 
 import { useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -17,7 +19,7 @@ export default function Consulta() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
 
-  const { getClient, addConsulta } = useApp();
+  const { getClient, addConsulta, clientsLoading, clientsError } = useApp();
 
   const clienteId = params.get("clienteId");
   const paciente = clienteId ? getClient(clienteId) : null;
@@ -31,6 +33,9 @@ export default function Consulta() {
   const [anexosClinicos, setAnexosClinicos] = useState([]);
 
   const [salvando, setSalvando] = useState(false);
+  const [etapaConsultaPF, setEtapaConsultaPF] = useState("Salvando consulta");
+  const [progressoConsultaPF, setProgressoConsultaPF] = useState(null);
+  const lockConsultaPF = useRef(false);
   const [consultaSalva, setConsultaSalva] = useState(null);
   const [erro, setErro] = useState("");
 
@@ -43,7 +48,7 @@ export default function Consulta() {
   if (!paciente) {
     return (
       <div className="container py-4">
-        <p>Paciente não encontrado.</p>
+        {clientsLoading ? <CarregamentoPF texto="Carregando paciente"/> : <p role="alert">{clientsError ? "Não foi possível carregar o paciente. Confira a conexão." : "Paciente não encontrado."}</p>}
         <button onClick={() => navigate("/prontuario")}>
           Voltar ao prontuário
         </button>
@@ -78,8 +83,10 @@ export default function Consulta() {
   async function salvarConsulta(event) {
     event.preventDefault();
 
-    if (salvando) return;
-
+    if (lockConsultaPF.current) return;
+    lockConsultaPF.current = true;
+    setEtapaConsultaPF("Salvando consulta");
+    setProgressoConsultaPF(null);
     setSalvando(true);
     setErro("");
 
@@ -109,6 +116,10 @@ export default function Consulta() {
       }
 
       // Apenas anexos ainda não enviados. Retentar não duplica a consulta.
+      const totalPF = anexosClinicos.length;
+      let enviadosPF = anexosClinicos.filter(item => anexosEnviadosRef.current.has(item.id)).length;
+      setEtapaConsultaPF(totalPF > enviadosPF ? "Enviando exames e fotografias" : "Finalizando consulta");
+      setProgressoConsultaPF({ enviados: enviadosPF, total: totalPF });
       for (const item of anexosClinicos) {
         if (anexosEnviadosRef.current.has(item.id)) continue;
         await salvarExame(paciente.id, {
@@ -123,6 +134,8 @@ export default function Consulta() {
           consultaId: consulta.id,
         });
         anexosEnviadosRef.current.add(item.id);
+        enviadosPF += 1;
+        setProgressoConsultaPF({ enviados: enviadosPF, total: totalPF });
       }
 
       voltar();
@@ -136,6 +149,7 @@ export default function Consulta() {
           : error.message
       );
     } finally {
+      lockConsultaPF.current = false;
       setSalvando(false);
     }
   }
@@ -179,6 +193,7 @@ export default function Consulta() {
         type="button"
         className="btn btn-sm btn-outline-secondary mb-3"
         onClick={voltar}
+        disabled={salvando}
       >
         ← Voltar ao prontuário
       </button>
@@ -188,6 +203,10 @@ export default function Consulta() {
         <strong>{paciente.nome}</strong>
       </p>
 
+      {salvando && <div style={{position:"sticky",top:12,zIndex:20,background:"var(--bs-body-bg, #fff)",borderRadius:12}}>
+        <CarregamentoPF texto={etapaConsultaPF} detalhe={progressoConsultaPF?.total > 0 ? `${progressoConsultaPF.enviados} de ${progressoConsultaPF.total} arquivo(s) guardado(s).` : "Aguarde a confirmação do servidor."}/>
+        {progressoConsultaPF?.total > 0 && <progress aria-label="Anexos guardados" value={progressoConsultaPF.enviados} max={progressoConsultaPF.total} style={{width:"100%",accentColor:"#0f9688"}}/>}
+      </div>}
       <form onSubmit={salvarConsulta}>
         <div className="card">
           <div className="card-body">

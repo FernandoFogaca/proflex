@@ -1,3 +1,5 @@
+import { conflitoAgendamentoPF, mensagemConflitoPF } from "../services/compromissosHorario.js";
+// PF_CONFLITOS_AGENDA_V1
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { jsPDF } from "jspdf";
@@ -859,6 +861,7 @@ export default function NovoAgendamento() {
     addClient,
     updateClient,
     addAppointment,
+    validarDisponibilidadeAgendamento,
     updateAppointment,
     appointments,
     setAppointments,
@@ -894,6 +897,43 @@ export default function NovoAgendamento() {
   const [data, setData] = useState(dataInicial);
   const [hora, setHora] = useState(horaInicial);
   const [salvandoAgendamento, setSalvandoAgendamento] = useState(false);
+  // PF_PROGRESSO_SALVAMENTO_V1: progresso observavel, sem percentagem ficticia.
+  const [etapaSalvarPF, setEtapaSalvarPF] = useState("Preparando salvamento");
+  const [segundosSalvarPF, setSegundosSalvarPF] = useState(0);
+  const dialogSalvarPF = useRef(null);
+  const medicaoSalvarPF = useRef(null);
+  function marcarSalvarPF(etapa) {
+    const agora = performance.now();
+    const anterior = medicaoSalvarPF.current;
+    if (anterior && import.meta.env.DEV) {
+      console.info("[PROFLEX-SALVAMENTO]", anterior.etapa, Math.round(agora - anterior.inicio) + " ms");
+    }
+    medicaoSalvarPF.current = { etapa, inicio: agora };
+    setEtapaSalvarPF(etapa);
+  }
+  function finalizarMedicaoPF() {
+    const anterior = medicaoSalvarPF.current;
+    if (anterior && import.meta.env.DEV) {
+      console.info("[PROFLEX-SALVAMENTO]", anterior.etapa, Math.round(performance.now() - anterior.inicio) + " ms");
+    }
+    medicaoSalvarPF.current = null;
+  }
+  useEffect(() => {
+    if (!salvandoAgendamento) return;
+    const dialog = dialogSalvarPF.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    const inicio = performance.now();
+    setSegundosSalvarPF(0);
+    const timer = window.setInterval(() => setSegundosSalvarPF(Math.floor((performance.now() - inicio) / 1000)), 1000);
+    const proteger = evento => { evento.preventDefault(); evento.returnValue = ""; };
+    window.addEventListener("beforeunload", proteger);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("beforeunload", proteger);
+      if (dialog?.open) dialog.close();
+    };
+  }, [salvandoAgendamento]);
+
   const [horarioPersonalizado, setHorarioPersonalizado] = useState(false);
   const [duracaoPersonalizada, setDuracaoPersonalizada] = useState(false);
   const horariosSugeridos = useMemo(
@@ -1007,42 +1047,11 @@ export default function NovoAgendamento() {
       return false;
     }
 
-    const conflito = (appointments || []).some((agendamento) => {
-      if (params.get("appointmentId") && String(agendamento.id) === params.get("appointmentId")) {
-        return false; // Ao editar, não conflitar com o próprio agendamento.
-      }
-      if (agendamento.data !== data) return false;
-
-      if (
-        String(agendamento.professionalId || "") !==
-        String(professionalId || "")
-      ) {
-        return false;
-      }
-
-      if (["cancelado", "cancelada"].includes(agendamento.status)) {
-        return false;
-      }
-
-      const [outraHora, outroMinuto] = String(agendamento.hora || "")
-        .split(":")
-        .map(Number);
-
-      if (!Number.isFinite(outraHora) || !Number.isFinite(outroMinuto)) {
-        return false;
-      }
-
-      const outroInicio = outraHora * 60 + outroMinuto;
-
-      const outroFim = outroInicio + (Number(agendamento.duracaoMin) || 60);
-
-      return inicioMin < outroFim && fimMin > outroInicio;
-    });
-
-    if (conflito) {
-      alert("Este profissional já possui uma consulta nesse horário.");
-      return false;
-    }
+    const conflito = conflitoAgendamentoPF(appointments, {
+      data, hora, duracaoMin, professionalId: professionalId || null,
+      tipo: "rapido", status: "agendado",
+    }, params.get("appointmentId"));
+    if (conflito) { alert(mensagemConflitoPF(conflito)); return false; }
 
     return true;
   };
@@ -1468,9 +1477,13 @@ export default function NovoAgendamento() {
       return;
     }
 
+    marcarSalvarPF("Preparando salvamento");
     setSalvandoAgendamento(true);
     let novoPacienteCriado = null;
     try {
+      marcarSalvarPF("Verificando disponibilidade do horário");
+      await validarDisponibilidadeAgendamento({data, hora, duracaoMin:Number(duracao), professionalId:professionalId || null, tipo:"rapido", status:"agendado"}, params.get("appointmentId"));
+      marcarSalvarPF("Salvando cadastro do paciente");
       let cliente = clienteExistente;
       if (!cliente) {
         cliente = await addClient({
@@ -1515,6 +1528,7 @@ export default function NovoAgendamento() {
       const agendamentoAnterior = (appointments || []).find(
         (item) => String(item.id) === String(appointmentId)
       );
+      marcarSalvarPF("Salvando agendamento na Agenda");
       const dadosAgendamento = {
         data,
         hora,
@@ -1539,12 +1553,13 @@ export default function NovoAgendamento() {
     } catch (erro) {
       console.error("Erro ao guardar agendamento:", erro);
       alert(
-        novoPacienteCriado
+        erro?.code === "proflex/horario-ocupado" ? erro.message + (novoPacienteCriado ? " O cadastro do paciente já foi criado." : "") : novoPacienteCriado
           ? "O cadastro do paciente foi criado, mas o agendamento não foi guardado. Procure o paciente na Agenda e tente novamente."
           : "Não foi possível guardar o agendamento. Tente novamente."
       );
       if (novoPacienteCriado) navigate("/agenda");
     } finally {
+      finalizarMedicaoPF();
       setSalvandoAgendamento(false);
     }
   };
@@ -1556,11 +1571,14 @@ export default function NovoAgendamento() {
     let enviados = 0;
     let concluidos = 0;
     let primeiraFalha = "";
-    setProgressoAnexosAqui({ concluidos, total: itens.length });
+    let confirmadosPF = 0, falhasPF = 0;
+    marcarSalvarPF(itens.length ? "Enviando exames e fotografias" : "Finalizando atendimento");
+    setProgressoAnexosAqui({ concluidos, total: itens.length, enviados: 0, falhas: 0 });
     try {
       for (let i = 0; i < itens.length; i += 2) {
         const lote = itens.slice(i, i + 2);
         const resultados = await Promise.allSettled(lote.map(async (item) => {
+          try {
           await salvarExame(contexto.pacienteId, {
             arquivo: item.arquivo,
             categoria: item.categoria,
@@ -1571,6 +1589,14 @@ export default function NovoAgendamento() {
             observacoes: "",
             consultaId: contexto.consultaId,
           });
+          confirmadosPF += 1;
+          } catch (erro) {
+            falhasPF += 1;
+            throw erro;
+          } finally {
+            concluidos += 1;
+            setProgressoAnexosAqui({ concluidos, total: itens.length, enviados: confirmadosPF, falhas: falhasPF });
+          }
         }));
         resultados.forEach((resultado, indice) => {
           if (resultado.status === "fulfilled") {
@@ -1580,8 +1606,6 @@ export default function NovoAgendamento() {
             if (!primeiraFalha) primeiraFalha = resultado.reason?.message || "Erro de envio.";
           }
         });
-        concluidos += lote.length;
-        setProgressoAnexosAqui({ concluidos, total: itens.length });
       }
       setAnexosClinicos(pendentes);
       return { enviados, pendentes, primeiraFalha };
@@ -1600,6 +1624,7 @@ export default function NovoAgendamento() {
     };
     if (contexto.pacienteId !== clienteExistente.id) return;
     bloqueioAvaliacaoRef.current = true;
+    marcarSalvarPF("Preparando salvamento");
     setSalvandoAgendamento(true);
     setAvisoAnexosAqui(null);
     try {
@@ -1614,12 +1639,14 @@ export default function NovoAgendamento() {
       setAvisoAnexosAqui({ erro: true, texto: erro?.message || "Não foi possível guardar os anexos." });
     } finally {
       bloqueioAvaliacaoRef.current = false;
+      finalizarMedicaoPF();
       setSalvandoAgendamento(false);
     }
   };
 
   const concluirAnexosAvaliacao = async (contexto) => {
     const { enviados, pendentes, primeiraFalha } = await enviarAnexosAvaliacao(contexto);
+    marcarSalvarPF(pendentes.length ? "Envio com pendências" : "Finalizando atendimento");
     if (pendentes.length) {
       alert(`Avaliação guardada. ${enviados} anexo(s) enviado(s); ${pendentes.length} pendente(s).\n${primeiraFalha}\nMantenha esta tela aberta e clique em Guardar novamente para enviar apenas os pendentes.`);
       return;
@@ -1633,6 +1660,7 @@ export default function NovoAgendamento() {
     e.preventDefault();
     if (bloqueioAvaliacaoRef.current) return;
     bloqueioAvaliacaoRef.current = true;
+    marcarSalvarPF("Preparando salvamento");
     setSalvandoAgendamento(true);
     try {
       if (envioAvaliacaoRef.current) {
@@ -1680,6 +1708,12 @@ if (tipo === "completo" && nascimentoISO === null) {
       irEtapa(1);
       return;
     }
+
+    if (!editandoPeloProntuario) {
+      marcarSalvarPF("Verificando disponibilidade do horário");
+      await validarDisponibilidadeAgendamento({data, hora, duracaoMin:Number(duracao), professionalId:professionalId || null, tipo, status:"agendado"}, params.get("appointmentId"));
+    }
+    marcarSalvarPF("Salvando cadastro e avaliação inicial");
 
     const baseCliente = {
       nome: nome.trim(),
@@ -1799,11 +1833,14 @@ if (tipo === "completo" && nascimentoISO === null) {
       condutaAtual.trim();
 
     let consultaCriada = null;
-    if (temDadosConsulta && !editandoPeloProntuario) {
+    // PF_AVALIACAO_UNICA_V1: a avaliacao inicial ja foi guardada no paciente.
+    // Uma avaliacao completa nao deve criar outra consulta com os mesmos dados.
+    if (tipo !== "completo" && temDadosConsulta && !editandoPeloProntuario) {
       const dataISO = data || new Date().toISOString().slice(0, 10);
 
       const horaOK = hora || new Date().toTimeString().slice(0, 5);
 
+      marcarSalvarPF("Salvando histórico do atendimento");
       consultaCriada = await addConsulta(cliente.id, {
         dataISO,
         hora: horaOK,
@@ -1817,7 +1854,8 @@ if (tipo === "completo" && nascimentoISO === null) {
     }
 
     if (data && hora && !editandoPeloProntuario) {
-      addAppointment({
+      marcarSalvarPF("Salvando agendamento na Agenda");
+      const dadosAgendaPF = {
         data,
         hora,
         clienteId: cliente.id,
@@ -1828,12 +1866,15 @@ if (tipo === "completo" && nascimentoISO === null) {
         profissionalNome: profissionalSelecionado?.nome || "",
         duracaoMin: Number(duracao),
         status: "agendado",
-      });
+      };
+      const idAgendaPF = params.get("appointmentId");
+      if (idAgendaPF) await updateAppointment(idAgendaPF, dadosAgendaPF);
+      else await addAppointment(dadosAgendaPF);
     }
 
     const contextoAnexos = {
       pacienteId: cliente.id,
-      consultaId: consultaCriada?.id || "avaliacao-inicial",
+      consultaId: tipo === "completo" ? "avaliacao-inicial" : (consultaCriada?.id || "avaliacao-inicial"),
       destino: editandoPeloProntuario ? `/prontuario?clienteId=${cliente.id}` : "/agenda",
     };
     envioAvaliacaoRef.current = contextoAnexos;
@@ -1842,6 +1883,7 @@ if (tipo === "completo" && nascimentoISO === null) {
       alert("Não foi possível concluir o atendimento. Confira se o cadastro ou a consulta já foi guardado antes de repetir. " + (erro?.message || ""));
     } finally {
       bloqueioAvaliacaoRef.current = false;
+      finalizarMedicaoPF();
       setSalvandoAgendamento(false);
     }
   };
@@ -2014,6 +2056,35 @@ if (tipo === "completo" && nascimentoISO === null) {
   return (
     <div className={`pf-premium ${tema === "dark" ? "pf-dark" : ""}`}>
       <style>{premiumStyles}</style>
+      <style>{`
+        .pf-save-dialog { border:1px solid #dce7eb; border-radius:18px; padding:24px; width:min(440px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto; background:#fff; color:#193440; box-shadow:0 12px 50px #102f3940; }
+        .pf-save-dialog::backdrop { background:rgba(15,35,43,.48); }
+        .pf-save-dialog.pf-save-dark { background:#17323a; color:#edf7f6; border-color:#42606a; }
+        .pf-save-spinner { width:32px; height:32px; border:3px solid #85c9c4; border-top-color:#087f75; border-radius:50%; animation:pf-save-spin .85s linear infinite; flex-shrink:0; }
+        @keyframes pf-save-spin { to { transform:rotate(360deg); } }
+        @media(prefers-reduced-motion:reduce) { .pf-save-spinner { animation:none; } }
+        .pf-save-dialog progress { width:100%; height:12px; accent-color:#0f9688; margin:9px 0; }
+      `}</style>
+      {salvandoAgendamento && (
+        <dialog ref={dialogSalvarPF} className={`pf-save-dialog ${tema === "dark" ? "pf-save-dark" : ""}`} aria-labelledby="pf-save-title" onCancel={e=>e.preventDefault()}>
+          <div style={{display:"flex",alignItems:"center",gap:14}}>
+            <span className="pf-save-spinner" aria-hidden="true"/>
+            <div role="status" aria-live="polite" aria-atomic="true" style={{flex:1,minWidth:0}}>
+              <h2 id="pf-save-title" style={{fontSize:19,margin:"0 0 5px",color:"inherit"}}>Salvando no ProFlex</h2>
+              <p style={{margin:0,fontWeight:600}}>{etapaSalvarPF}</p>
+              {progressoAnexosAqui?.total > 0 && (
+                <div style={{marginTop:10,fontSize:14}}>
+                  <progress aria-label="Arquivos processados" value={progressoAnexosAqui.concluidos} max={progressoAnexosAqui.total}/>
+                  <div>{progressoAnexosAqui.concluidos} de {progressoAnexosAqui.total} arquivos processados</div>
+                  <div>{progressoAnexosAqui.enviados || 0} guardado(s){progressoAnexosAqui.falhas > 0 ? ` · ${progressoAnexosAqui.falhas} pendente(s)` : ""}</div>
+                </div>
+              )}
+            </div>
+          </div>
+          <p aria-hidden="true" style={{fontSize:13,margin:"16px 0 6px",opacity:.85}}>Tempo decorrido: {segundosSalvarPF}s</p>
+          <p style={{fontSize:13,margin:0,opacity:.85}}>Não feche esta tela durante o salvamento. {segundosSalvarPF >= 15 ? "O sistema ainda aguarda a conclusão da operação." : "Aguarde a confirmação."}</p>
+        </dialog>
+      )}
 
       <div className="pf-shell">
         {/* CABEÇALHO */}
@@ -2354,8 +2425,8 @@ if (tipo === "completo" && nascimentoISO === null) {
                           <option value="Outro">Outro</option>
                         </select>
                       </div>
-                    
-                    
+
+
                     </>)}
 
                   <div className="col-md-6">
@@ -2510,7 +2581,7 @@ if (tipo === "completo" && nascimentoISO === null) {
                         subtitle="Histórico e condições de saúde"
                       />
 
-                     
+
 
                       <GrupoOpcoesEstavel
                         titulo="Comorbidades"
@@ -3022,9 +3093,9 @@ if (tipo === "completo" && nascimentoISO === null) {
                   type="button"
                   className="btn pf-next"
                   onClick={handleSubmit}
+                  disabled={salvandoAgendamento}
                 >
-                  💾{" "}
-                  {clienteExistente ? "Salvar alterações" : "Salvar cadastro"}
+                  {salvandoAgendamento ? "Salvando..." : envioAvaliacaoRef.current ? "Reenviar anexos pendentes" : clienteExistente ? "💾 Salvar alterações" : "💾 Salvar cadastro"}
                 </button>
               )}
               </div>
