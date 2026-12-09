@@ -1,3 +1,5 @@
+import { lerContaPF, gravarContaPF } from "../authentication/escopoConta.js";
+import { auth as authContaPF } from "../services/firebase.js";
 
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -15,9 +17,9 @@ const STATUS_INATIVOS = new Set([
   "realizado",
 ]);
 
-function carregarAntecedencia() {
+function carregarAntecedencia(contaUid) {
   try {
-    return localStorage.getItem(CHAVE) === "15" ? "15" : "0";
+    return lerContaPF(contaUid, CHAVE, "0") === "15" ? "15" : "0";
   } catch {
     return "0";
   }
@@ -104,13 +106,13 @@ function tocarQuatroToques(contexto) {
 }
 
 export default function ProximaConsultaAviso() {
-  const { appointments } = useApp();
+  const { appointments, contaUid } = useApp();
   const { pathname } = useLocation();
 
   const [agora, setAgora] = useState(Date.now);
 
   const [antecedencia, setAntecedencia] =
-    useState(carregarAntecedencia);
+    useState(() => carregarAntecedencia(contaUid));
 
   const [somAtivo, setSomAtivo] = useState(false);
   const [opcoes, setOpcoes] = useState(false);
@@ -329,7 +331,7 @@ export default function ProximaConsultaAviso() {
     setAntecedencia(escolha);
 
     try {
-      localStorage.setItem(CHAVE, escolha);
+      gravarContaPF(authContaPF, contaUid, CHAVE, escolha);
     } catch {
       // Continua válido durante a sessão.
     }

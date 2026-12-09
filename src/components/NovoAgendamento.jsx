@@ -1,3 +1,5 @@
+import { lerContaPF, gravarContaPF } from "../authentication/escopoConta.js";
+import { auth as authContaPF } from "../services/firebase.js";
 import { conflitoAgendamentoPF, mensagemConflitoPF } from "../services/compromissosHorario.js";
 // PF_CONFLITOS_AGENDA_V1
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -154,21 +156,6 @@ const AREAS = {
 // =====================================================
 // ARMAZENAMENTO LOCAL
 // =====================================================
-
-const loadLS = (k, fb) => {
-  try {
-    const s = localStorage.getItem(k);
-    return s ? JSON.parse(s) : fb;
-  } catch {
-    return fb;
-  }
-};
-
-const saveLS = (k, v) => {
-  try {
-    localStorage.setItem(k, JSON.stringify(v));
-  } catch {}
-};
 
 // =====================================================
 // ESTILOS DA AVALIAÇÃO PREMIUM
@@ -868,6 +855,7 @@ export default function NovoAgendamento() {
     professionals,
     tipoPerfil,
     perfilUsuario,
+    contaUid,
     addConsulta,
     updateConsulta,
     deleteConsultas,
@@ -1210,7 +1198,7 @@ export default function NovoAgendamento() {
   // =====================================================
 
   const [prof, setProf] = useState(() =>
-    loadLS("profissional", {
+    lerContaPF(contaUid, "profissional", {
       nome: "",
       registro: "",
       email: "",
@@ -1895,7 +1883,10 @@ if (tipo === "completo" && nascimentoISO === null) {
   // =====================================================
 
   const salvarProf = () => {
-    saveLS("profissional", prof);
+    if (!gravarContaPF(authContaPF, contaUid, "profissional", prof)) {
+      alert("Não foi possível guardar os dados nesta conta.");
+      return;
+    }
     alert("✅ Dados do profissional salvos.");
   };
 

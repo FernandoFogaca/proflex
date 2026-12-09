@@ -12,7 +12,6 @@ import { salvarFotoTeste } from "../services/cloudinary.js";
 
 // Firebase
 import {
-  onAuthStateChanged,
   EmailAuthProvider,
   reauthenticateWithCredential,
 } from "firebase/auth";
@@ -33,24 +32,12 @@ import {
 import { auth, db } from "../services/firebase";
 import { ativoPF, intervaloPF, diaLocalPF, conflitoAgendamentoPF, mensagemConflitoPF } from "../services/compromissosHorario.js";
 
+import EscopoContaPF from "../authentication/EscopoContaPF.jsx";
+import { exigirContaPF, lerContaPF, gravarContaPF } from "../authentication/escopoConta.js";
+
 const AppContext = createContext(null);
 
 // ------------------------ HELPERS
-
-function loadDoNavegador(chave, padrao) {
-  try {
-    const s = localStorage.getItem(chave);
-    return s ? JSON.parse(s) : padrao;
-  } catch {
-    return padrao;
-  }
-}
-
-function salvarNoNavegador(chave, valor) {
-  try {
-    localStorage.setItem(chave, JSON.stringify(valor));
-  } catch {}
-}
 
 function novoId(prefixo = "id") {
   return `${prefixo}_${Math.random().toString(36).slice(2, 8)}_${Date.now().toString(36)}`;
@@ -207,41 +194,31 @@ function configurarProfissional(dados = {}, anterior = null) {
 }
 
 export function AppProvider({ children }) {
-  const [uid, setUid] = useState(null);
+  return <EscopoContaPF>{uid => <ContaProvider uid={uid}>{children}</ContaProvider>}</EscopoContaPF>;
+}
+function ContaProvider({ uid, children }) {
   const [tipoPerfil, setTipoPerfil] = useState(null);
   const [perfilUsuario, setPerfilUsuario] = useState(null);
-  const [authCarregando, setAuthCarregando] = useState(true);
-
+  const [authCarregando, setAuthCarregando] = useState(Boolean(uid));
+  const usuarioDaConta = () => exigirContaPF(auth, uid);
   useEffect(() => {
-    const cancelar = onAuthStateChanged(auth, async (usuario) => {
-      setUid(usuario?.uid ?? null);
-      setTipoPerfil(null);
-      setPerfilUsuario(null);
-
-      if (usuario) {
-        try {
-          const referencia = doc(db, "usuarios", usuario.uid);
-          const documento = await getDoc(referencia);
-
-          if (auth.currentUser?.uid === usuario.uid) {
-            const dadosPerfil = documento.exists() ? documento.data() : null;
-            setTipoPerfil(dadosPerfil?.tipoPerfil || null);
-            setPerfilUsuario(
-              dadosPerfil
-                ? { uid: usuario.uid, nome: dadosPerfil.nome || "" }
-                : null,
-            );
-          }
-        } catch (erro) {
-          console.error("Erro ao buscar perfil:", erro);
-        }
-      }
-
-      setAuthCarregando(false);
-    });
-
-    return () => cancelar();
-  }, []);
+    if (!uid) { setAuthCarregando(false); return; }
+    let ativo = true;
+    (async () => {
+      try {
+        usuarioDaConta();
+        const documento = await getDoc(doc(db, "usuarios", uid));
+        usuarioDaConta();
+        if (!ativo) return;
+        const dadosPerfil = documento.exists() ? documento.data() : null;
+        setTipoPerfil(dadosPerfil?.tipoPerfil || null);
+        setPerfilUsuario(dadosPerfil ? { uid, nome: dadosPerfil.nome || "" } : null);
+      } catch (erro) {
+        if (ativo) console.error("Erro ao buscar perfil:", erro?.code || "perfil-indisponivel");
+      } finally { if (ativo) setAuthCarregando(false); }
+    })();
+    return () => { ativo = false; };
+  }, [uid]);
 
   // ------------------------ ESTADOS EXISTENTES
 
@@ -315,19 +292,20 @@ export function AppProvider({ children }) {
   // ------------------------ NOVO ESTADO: PROFISSIONAIS
 
   const [professionals, setProfessionals] = useState(() => {
-    const dados = loadDoNavegador("proflexProfessionals", []);
+    const dados = lerContaPF(uid, "proflexProfessionals", []);
     return Array.isArray(dados) ? dados : [];
   });
 
 
 
   useEffect(() => {
-    salvarNoNavegador("proflexProfessionals", professionals);
-  }, [professionals]);
+    gravarContaPF(auth, uid, "proflexProfessionals", professionals);
+  }, [uid, professionals]);
 
   // ------------------------ FUNÇÕES DE PROFISSIONAIS
 
   function addProfessional(dados) {
+    usuarioDaConta();
     const novo = configurarProfissional(dados);
 
     setProfessionals((lista) => [...lista, novo]);
@@ -336,6 +314,7 @@ export function AppProvider({ children }) {
   }
 
   function updateProfessional(idProfissional, alteracoes) {
+    usuarioDaConta();
     const existente = professionals.find((p) => p.id === idProfissional);
 
     if (!existente) {
@@ -473,14 +452,12 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
       atestados: Array.isArray(dados.atestados) ? dados.atestados : [],
     };
 
-    if (!auth.currentUser) {
-      throw new Error("Faça login para cadastrar pacientes.");
-    }
+    const usuario = usuarioDaConta();
 
     const pacienteRef = doc(
       db,
       "usuarios",
-      auth.currentUser.uid,
+      usuario.uid,
       "pacientes",
       novo.id,
     );
@@ -491,7 +468,7 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
   }
 
   async function updateClient(idCliente, alteracoes) {
-    const usuario = auth.currentUser;
+    const usuario = usuarioDaConta();
 
     if (!usuario) {
       throw new Error("Usuário não autenticado.");
@@ -517,7 +494,7 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
   // PF_CONFLITOS_AGENDA_V1: consulta ao servidor, sem confiar apenas na lista em memoria.
   async function validarDisponibilidadeAgendamento(novo, ignorarId = null) {
     if (!ativoPF(novo)) return;
-    const usuario = auth.currentUser;
+    const usuario = usuarioDaConta();
     if (!usuario) throw new Error("Usuário não autenticado.");
     const intervalo = intervaloPF(novo);
     if (!intervalo) throw new Error("Informe uma data e um horário válidos.");
@@ -545,7 +522,7 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
       ...appt,
     };
 
-    const usuario = auth.currentUser;
+    const usuario = usuarioDaConta();
 
     if (!usuario) {
       throw new Error("Usuário não autenticado.");
@@ -567,7 +544,7 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
   }
 
   async function updateAppointment(id, alteracoes) {
-    const usuario = auth.currentUser;
+    const usuario = usuarioDaConta();
 
     if (!usuario) {
       throw new Error("Usuário não autenticado.");
@@ -592,7 +569,7 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
   }
 
   async function deleteAppointment(id) {
-    const usuario = auth.currentUser;
+    const usuario = usuarioDaConta();
 
     if (!usuario) {
       throw new Error("Usuário não autenticado.");
@@ -603,7 +580,7 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
     await deleteDoc(agendamentoRef);
   }
   async function salvarConsultasNoFirebase(idCliente, atualizarConsultas) {
-    const usuario = auth.currentUser;
+    const usuario = usuarioDaConta();
 
     if (!usuario) {
       throw new Error("Usuário não autenticado.");
@@ -619,6 +596,7 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
 
     await runTransaction(db, async (transaction) => {
       const snapshot = await transaction.get(pacienteRef);
+      usuarioDaConta();
 
       if (!snapshot.exists()) {
         throw new Error("Paciente não encontrado.");
@@ -722,6 +700,7 @@ await salvarConsultasNoFirebase(
   }
 
   async function deleteConsultas(idCliente, idsConsultas) {
+    usuarioDaConta();
     if (!idsConsultas?.length) return;
 
     if (
@@ -733,6 +712,7 @@ await salvarConsultasNoFirebase(
     }
 
     const autorizado = await confirmarSenhaParaExclusao();
+    usuarioDaConta();
 
     if (!autorizado) {
       return;
@@ -764,6 +744,7 @@ await salvarConsultasNoFirebase(
   }
 
   async function deleteClient(idCliente) {
+    usuarioDaConta();
     if (!window.confirm("Tem certeza que deseja excluir este paciente?")) {
       return;
     }
@@ -773,6 +754,7 @@ await salvarConsultasNoFirebase(
     }
 
     const autorizado = await confirmarSenhaParaExclusao();
+    usuarioDaConta();
 
     if (!autorizado) {
       return;
@@ -780,7 +762,7 @@ await salvarConsultasNoFirebase(
 
     const cliente = clients.find((c) => c.id === idCliente);
 
-    const usuario = auth.currentUser;
+    const usuario = usuarioDaConta();
 
     if (!usuario) {
       throw new Error("Usuário não autenticado.");
@@ -907,8 +889,10 @@ await salvarConsultasNoFirebase(
 
   async function salvarFotoPerfil(idCliente, arquivo) {
     if (!idCliente || !arquivo) return null;
+    usuarioDaConta();
 
     const url = await salvarFotoTeste(arquivo);
+    usuarioDaConta();
 
     await updateClient(idCliente, {
       fotoPerfilUrl: url,
@@ -926,7 +910,9 @@ await salvarConsultasNoFirebase(
     const urls = [];
 
     for (const arquivo of limitar) {
+      usuarioDaConta();
       const url = await salvarFotoTeste(arquivo);
+      usuarioDaConta();
       urls.push(url);
     }
 
@@ -957,6 +943,7 @@ await salvarConsultasNoFirebase(
     () => ({
       tipoPerfil,
       perfilUsuario,
+      contaUid: uid,
 
       // Pacientes
       clients,

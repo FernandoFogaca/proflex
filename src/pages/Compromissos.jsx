@@ -1,3 +1,4 @@
+import { lerContaPF } from "../authentication/escopoConta.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { CalendarDays, Clock3, Plus, Bell, MessageCircle, CheckCircle2, Pencil, Trash2, ChevronDown, X } from "lucide-react";
@@ -32,17 +33,17 @@ const mensagemPadrao = item => `Lembrete: ${tituloItem(item)} em ${formatarData(
 const antecedencias = [0,10,15,30,60,1440];
 // Somente recuperação de preferências antigas de um compromisso que pertence à conta actual.
 // Não dispara mensagens ou migra dados automaticamente.
-function legado(item) {
+function legado(item, contaUid) {
   try {
-    const lista = JSON.parse(localStorage.getItem("reminders") || "[]");
+    const lista = lerContaPF(contaUid, "reminders", []);
     return Array.isArray(lista) ? lista.find(r => r.appointmentId === item.id && r.date === item.data && r.time === item.hora) : null;
   } catch { return null; }
 }
 function formulario(data=hojeISO(), hora="09:00") {
   return { titulo:"", data, hora, horaFim:fimPadrao(hora), categoria:"pessoal", anotacoes:"", status:"confirmado", lembreteAtivo:true, lembreteMinutosAntes:"0", whatsappTelefone:"", whatsappMensagem:"" };
 }
-function carregarItem(item) {
-  const antigo = item.lembreteAtivo === undefined ? legado(item) : null;
+function carregarItem(item, contaUid) {
+  const antigo = item.lembreteAtivo === undefined ? legado(item, contaUid) : null;
   const hora = horaValida(item.hora) ? item.hora : "09:00";
   const antes = Number(item.lembreteMinutosAntes ?? antigo?.minutosAntes ?? 0);
   return { ...formulario(dataValida(item.data) ? item.data : hojeISO(),hora), titulo:tituloItem(item),
@@ -52,7 +53,7 @@ function carregarItem(item) {
 }
 
 export default function Compromissos() {
-  const { appointments, addAppointment, updateAppointment, deleteAppointment } = useApp();
+  const { appointments, addAppointment, updateAppointment, deleteAppointment, contaUid } = useApp();
   const [params,setParams] = useSearchParams();
   const [filtro,setFiltro] = useState("proximos");
   const [dia,setDia] = useState(hojeISO);
@@ -90,7 +91,7 @@ export default function Compromissos() {
     setDados(formulario(data,hora)); setEditando(null); setExtras(false); setErro(""); setMensagem(""); setAberto(true);
   }
   function abrirEdicao(item) {
-    setDados(carregarItem(item)); setEditando(item.id); setExtras(false); setErro(""); setMensagem(""); setAberto(true);
+    setDados(carregarItem(item, contaUid)); setEditando(item.id); setExtras(false); setErro(""); setMensagem(""); setAberto(true);
   }
   useEffect(() => {
     const chave = params.toString();

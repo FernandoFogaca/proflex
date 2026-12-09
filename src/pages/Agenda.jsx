@@ -1,3 +1,5 @@
+import { lerContaPF, gravarContaPF } from "../authentication/escopoConta.js";
+import { auth as authContaPF } from "../services/firebase.js";
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -82,23 +84,6 @@ function isPast(value, time) {
   const [hour, minute] = String(time).split(":").map(Number);
   date.setHours(hour, minute, 0, 0);
   return date.getTime() < Date.now();
-}
-
-function readStorage(key, fallback) {
-  try {
-    const saved = localStorage.getItem(key);
-    return saved ? JSON.parse(saved) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function saveStorage(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Storage indisponível.
-  }
 }
 
 function normalizeStatus(status) {
@@ -263,28 +248,28 @@ export default function Agenda() {
   const [reminderPhone, setReminderPhone] = useState("");
 
   const [reminders, setReminders] = useState(() =>
-    readStorage("agendaLembretes", [])
+    lerContaPF(app.contaUid, "agendaLembretes", [])
   );
 
   const [extraSlots, setExtraSlots] = useState(() =>
-    readStorage("extraSlots", {})
+    lerContaPF(app.contaUid, "extraSlots", {})
   );
 
   const [removedSlots, setRemovedSlots] = useState(() =>
-    readStorage("removedSlots", {})
+    lerContaPF(app.contaUid, "removedSlots", {})
   );
 
   useEffect(() => {
-    saveStorage("agendaLembretes", reminders);
-  }, [reminders]);
+    gravarContaPF(authContaPF, app.contaUid, "agendaLembretes", reminders);
+  }, [app.contaUid, reminders]);
 
   useEffect(() => {
-    saveStorage("extraSlots", extraSlots);
-  }, [extraSlots]);
+    gravarContaPF(authContaPF, app.contaUid, "extraSlots", extraSlots);
+  }, [app.contaUid, extraSlots]);
 
   useEffect(() => {
-    saveStorage("removedSlots", removedSlots);
-  }, [removedSlots]);
+    gravarContaPF(authContaPF, app.contaUid, "removedSlots", removedSlots);
+  }, [app.contaUid, removedSlots]);
 
   const activeProfessionals = useMemo(() => {
     const cadastrados = professionals.filter((person) => person.ativo !== false);
