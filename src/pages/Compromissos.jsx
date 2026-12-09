@@ -1,1721 +1,221 @@
-
-import React, {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-
-import { useSearchParams } from "react-router-dom";
-
-import {
-  CalendarDays,
-  Clock3,
-  Plus,
-  Bell,
-  MessageCircle,
-  CheckCircle2,
-  Pencil,
-  Trash2,
-  Save,
-  X,
-  ListTodo,
-  Filter,
-  ShieldCheck,
-  Info,
-} from "lucide-react";
-
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams, Link } from "react-router-dom";
+import { CalendarDays, Clock3, Plus, Bell, MessageCircle, CheckCircle2, Pencil, Trash2, ChevronDown, X } from "lucide-react";
 import { useApp } from "../context/AppContext.jsx";
+import { situacaoCompromissoPF, proximosPF } from "../services/compromissosHorario.js";
+// PF_COMPROMISSOS_CORES_V1
 
-// Mantemos esta chave para preservar lembretes existentes.
-const LS_KEY_REM = "reminders";
-
-const gerarId = () =>
-  `rem_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-
+// PF_COMPROMISSOS_SIMPLES
+const categorias = [{ value: "pessoal", label: "Pessoal" }, { value: "profissional", label: "Profissional" }, { value: "ligacao", label: "Ligação" }, { value: "tarefa", label: "Tarefa" }];
+const inativos = new Set(["cancelado", "cancelada", "concluido", "concluído", "realizado"]);
+const ativo = item => !inativos.has(String(item.status || "").toLowerCase().trim());
+const concluido = item => ["concluido", "concluído", "realizado"].includes(String(item.status || "").toLowerCase().trim());
+const pessoal = item => ["pessoal", "compromisso"].includes(String(item.tipo || "").toLowerCase().trim());
+const tituloItem = item => String(item.clienteNome || item.titulo || "Compromisso").replace(/^Compromisso:\s*/i, "");
+const horaValida = h => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(h || "");
 function hojeISO() {
-  const hoje = new Date();
-  const ano = hoje.getFullYear();
-  const mes = String(hoje.getMonth() + 1).padStart(2, "0");
-  const dia = String(hoje.getDate()).padStart(2, "0");
-
-  return `${ano}-${mes}-${dia}`;
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 }
-
-function dataValida(valor) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(valor || "");
+function dataValida(s) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s || "")) return false;
+  const [a,m,d] = s.split("-").map(Number), dt = new Date(a,m-1,d);
+  return dt.getFullYear() === a && dt.getMonth() === m-1 && dt.getDate() === d;
 }
-
-function horaValida(valor) {
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(valor || "");
+const formatarData = d => dataValida(d) ? d.split("-").reverse().join("/") : "Data não informada";
+const minutos = h => horaValida(h) ? Number(h.slice(0,2))*60 + Number(h.slice(3)) : NaN;
+function fimPadrao(h) {
+  const m = Math.min(minutos(h)+30,1439);
+  return Number.isFinite(m) ? `${String(Math.floor(m/60)).padStart(2,"0")}:${String(m%60).padStart(2,"0")}` : "09:30";
 }
-
-function formatarData(valor) {
-  if (!dataValida(valor)) {
-    return valor || "Não informada";
-  }
-
-  const [ano, mes, dia] = valor.split("-");
-  return `${dia}/${mes}/${ano}`;
-}
-
-function adicionarMinutos(hora, quantidade) {
-  if (!horaValida(hora)) return "09:30";
-
-  const [h, m] = hora.split(":").map(Number);
-  const minutos = Math.min(h * 60 + m + quantidade, 1439);
-
-  const horas = String(Math.floor(minutos / 60)).padStart(2, "0");
-  const minutosFinais = String(minutos % 60).padStart(2, "0");
-
-  return `${horas}:${minutosFinais}`;
-}
-
-function duracaoEmMinutos(inicio, fim) {
-  if (!horaValida(inicio) || !horaValida(fim)) {
-    return 0;
-  }
-
-  const [hi, mi] = inicio.split(":").map(Number);
-  const [hf, mf] = fim.split(":").map(Number);
-
-  return (hf * 60 + mf) - (hi * 60 + mi);
-}
-
-function carregarLembretes() {
+const mensagemPadrao = item => `Lembrete: ${tituloItem(item)} em ${formatarData(item.data)} às ${item.hora || ""}`;
+const antecedencias = [0,10,15,30,60,1440];
+// Somente recuperação de preferências antigas de um compromisso que pertence à conta actual.
+// Não dispara mensagens ou migra dados automaticamente.
+function legado(item) {
   try {
-    const valor = localStorage.getItem(LS_KEY_REM);
-    const lista = valor ? JSON.parse(valor) : [];
-
-    return Array.isArray(lista) ? lista : [];
-  } catch {
-    return [];
-  }
+    const lista = JSON.parse(localStorage.getItem("reminders") || "[]");
+    return Array.isArray(lista) ? lista.find(r => r.appointmentId === item.id && r.date === item.data && r.time === item.hora) : null;
+  } catch { return null; }
 }
-
-function salvarLembretes(lista) {
-  try {
-    localStorage.setItem(
-      LS_KEY_REM,
-      JSON.stringify(lista)
-    );
-  } catch (erro) {
-    console.error("Erro ao guardar lembretes:", erro);
-  }
+function formulario(data=hojeISO(), hora="09:00") {
+  return { titulo:"", data, hora, horaFim:fimPadrao(hora), categoria:"pessoal", anotacoes:"", status:"confirmado", lembreteAtivo:true, lembreteMinutosAntes:"0", whatsappTelefone:"", whatsappMensagem:"" };
 }
-
-function tituloCompromisso(item) {
-  return String(item.clienteNome || "Compromisso")
-    .replace(/^Compromisso:\s*/i, "");
+function carregarItem(item) {
+  const antigo = item.lembreteAtivo === undefined ? legado(item) : null;
+  const hora = horaValida(item.hora) ? item.hora : "09:00";
+  const antes = Number(item.lembreteMinutosAntes ?? antigo?.minutosAntes ?? 0);
+  return { ...formulario(dataValida(item.data) ? item.data : hojeISO(),hora), titulo:tituloItem(item),
+    horaFim:horaValida(item.horaFim) ? item.horaFim : fimPadrao(hora), categoria:item.categoria || "pessoal", anotacoes:item.observacoes || "", status:item.status || "confirmado",
+    lembreteAtivo:item.lembreteAtivo === true || Boolean(antigo), lembreteMinutosAntes:String(antecedencias.includes(antes) ? antes : 0),
+    whatsappTelefone:String(item.whatsappTelefone || antigo?.whats || ""), whatsappMensagem:String(item.whatsappMensagem || antigo?.message || "") };
 }
-
-function mensagemPadrao(titulo, data, hora) {
-  return `Lembrete: ${titulo} em ${formatarData(data)} às ${hora}`;
-}
-
-function abrirWhatsApp(telefone, mensagem) {
-  const numero = String(telefone || "").replace(/\D/g, "");
-
-  if (numero.length < 8 || numero.length > 15) {
-    alert("Informe um telefone válido com código do país.");
-    return;
-  }
-
-  const texto = encodeURIComponent(
-    mensagem || "Olá! Gostaria de entrar em contacto."
-  );
-
-  window.open(
-    `https://wa.me/${numero}?text=${texto}`,
-    "_blank",
-    "noopener,noreferrer"
-  );
-}
-
-const categorias = [
-  { value: "pessoal", label: "Pessoal" },
-  { value: "profissional", label: "Profissional" },
-  { value: "ligacao", label: "Ligação" },
-  { value: "tarefa", label: "Tarefa" },
-];
 
 export default function Compromissos() {
-  const {
-    appointments,
-    addAppointment,
-    updateAppointment,
-    deleteAppointment,
-  } = useApp();
-
-  const [searchParams] = useSearchParams();
-
-  const referenciaFormulario = useRef(null);
-  const timersRef = useRef({});
-  const rotaCarregadaRef = useRef("");
-
-  const dataDaAgenda = searchParams.get("data");
-  const horaDaAgenda = searchParams.get("hora");
-  const editarDaAgenda = searchParams.get("appointmentId");
-
-  // Formulário
-  const [data, setData] = useState(() =>
-    dataValida(dataDaAgenda)
-      ? dataDaAgenda
-      : hojeISO()
-  );
-
-  const [hora, setHora] = useState(() =>
-    horaValida(horaDaAgenda)
-      ? horaDaAgenda
-      : "09:00"
-  );
-
-  const [horaFim, setHoraFim] = useState(() =>
-    adicionarMinutos(
-      horaValida(horaDaAgenda) ? horaDaAgenda : "09:00",
-      30
-    )
-  );
-
-  const [titulo, setTitulo] = useState("");
-  const [anotacoes, setAnotacoes] = useState("");
-  const [categoria, setCategoria] = useState("pessoal");
-  const [status, setStatus] = useState("confirmado");
-  const [editandoId, setEditandoId] = useState(null);
-  const [salvando, setSalvando] = useState(false);
-
-  // Filtros
-  const [dataFiltro, setDataFiltro] = useState(hojeISO());
-  const [filtro, setFiltro] = useState("futuros");
-
-  // Lembretes
-  const [criarLembrete, setCriarLembrete] = useState(true);
-  const [antecedencia, setAntecedencia] = useState("0");
-  const [telefone, setTelefone] = useState("");
-  const [mensagem, setMensagem] = useState("");
-
-  const [reminders, setReminders] = useState(
-    carregarLembretes
-  );
-
-  // ==========================================
-  // LEMBRETES
-  // ==========================================
-
+  const { appointments, addAppointment, updateAppointment, deleteAppointment } = useApp();
+  const [params,setParams] = useSearchParams();
+  const [filtro,setFiltro] = useState("proximos");
+  const [dia,setDia] = useState(hojeISO);
+  const [busca,setBusca] = useState("");
+  const [aberto,setAberto] = useState(false);
+  const [editando,setEditando] = useState(null);
+  const [dados,setDados] = useState(() => formulario());
+  const [extras,setExtras] = useState(false);
+  const [salvando,setSalvando] = useState(false);
+  const [erro,setErro] = useState("");
+  const [mensagem,setMensagem] = useState("");
+  const [ocupados,setOcupados] = useState([]);
+  const lock = useRef(false), locks = useRef(new Set()), rota = useRef(""), refForm = useRef(null), refTitulo = useRef(null);
+  const [agora,setAgora] = useState(Date.now);
   useEffect(() => {
-    Object.values(timersRef.current).forEach(clearTimeout);
-    timersRef.current = {};
-
-    reminders.forEach((lembrete) => {
-      if (
-        !dataValida(lembrete.date) ||
-        !horaValida(lembrete.time)
-      ) {
-        return;
-      }
-
-      const horario = new Date(
-        `${lembrete.date}T${lembrete.time}:00`
-      );
-
-      const minutosAntes = Number(
-        lembrete.minutosAntes || 0
-      );
-
-      const instante =
-        horario.getTime() - minutosAntes * 60 * 1000;
-
-      const diferenca = instante - Date.now();
-
-      // Limitação do temporizador do navegador.
-      if (
-        diferenca <= 0 ||
-        diferenca > 2147483647
-      ) {
-        return;
-      }
-
-      const temporizador = setTimeout(() => {
-        const texto =
-          lembrete.message ||
-          "Você tem um compromisso.";
-
-        if (
-          "Notification" in window &&
-          Notification.permission === "granted"
-        ) {
-          new Notification("ProFlex — Lembrete", {
-            body: texto,
-          });
-        }
-
-        alert(`🔔 Lembrete ProFlex\n\n${texto}`);
-
-        // O navegador pode bloquear a abertura automática.
-        if (lembrete.whats) {
-          abrirWhatsApp(lembrete.whats, texto);
-        }
-      }, diferenca);
-
-      timersRef.current[lembrete.id] = temporizador;
-    });
-
-    salvarLembretes(reminders);
-
-    return () => {
-      Object.values(timersRef.current).forEach(clearTimeout);
-      timersRef.current = {};
-    };
-  }, [reminders]);
-
-  // ==========================================
-  // INTEGRAÇÃO COM A AGENDA GERAL
-  // ==========================================
-
+    const atualizar = () => setAgora(Date.now());
+    const timer = window.setInterval(atualizar, 1000);
+    window.addEventListener("focus", atualizar);
+    document.addEventListener("visibilitychange", atualizar);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", atualizar); document.removeEventListener("visibilitychange", atualizar); };
+  }, []);
+  const hoje = hojeISO();
+  const todos = useMemo(() => (appointments || []).filter(pessoal).sort((a,b) => `${a.data || ""} ${a.hora || ""}`.localeCompare(`${b.data || ""} ${b.hora || ""}`)), [appointments]);
+  const lista = todos.filter(item => {
+    if (filtro === "proximos" && !proximosPF(item,agora)) return false;
+    if (filtro === "atrasados" && situacaoCompromissoPF(item,agora).key !== "atrasado") return false;
+    if (filtro === "hoje" && item.data !== hoje) return false;
+    if (filtro === "dia" && item.data !== dia) return false;
+    if (filtro === "concluidos" && !concluido(item)) return false;
+    return tituloItem(item).toLocaleLowerCase("pt-BR").includes(busca.trim().toLocaleLowerCase("pt-BR"));
+  });
+  if (filtro === "todos" || filtro === "concluidos") lista.reverse();
+  const alterar = (chave,valor) => setDados(prev => ({...prev,[chave]:valor}));
+  function abrirNovo(data=hojeISO(),hora="09:00") {
+    setDados(formulario(data,hora)); setEditando(null); setExtras(false); setErro(""); setMensagem(""); setAberto(true);
+  }
+  function abrirEdicao(item) {
+    setDados(carregarItem(item)); setEditando(item.id); setExtras(false); setErro(""); setMensagem(""); setAberto(true);
+  }
   useEffect(() => {
-    const chaveRota = searchParams.toString();
-
-    if (
-      !chaveRota ||
-      rotaCarregadaRef.current === chaveRota
-    ) {
-      return;
+    const chave = params.toString();
+    if (!chave) { rota.current = ""; return; }
+    if (rota.current === chave) return;
+    const id = params.get("appointmentId");
+    if (id) {
+      const item = todos.find(c => String(c.id) === id);
+      if (!item) return;
+      abrirEdicao(item);
+    } else if (params.get("novo") || params.get("data") || params.get("hora")) {
+      abrirNovo(dataValida(params.get("data")) ? params.get("data") : hojeISO(), horaValida(params.get("hora")) ? params.get("hora") : "09:00");
     }
-
-    if (editarDaAgenda) {
-      const compromisso = appointments.find(
-        (item) =>
-          String(item.id) === String(editarDaAgenda) &&
-          item.tipo === "pessoal"
-      );
-
-      if (!compromisso) return;
-
-      preencherEdicao(compromisso, false);
-      rotaCarregadaRef.current = chaveRota;
-      return;
-    }
-
-    if (dataValida(dataDaAgenda)) {
-      setData(dataDaAgenda);
-    }
-
-    if (horaValida(horaDaAgenda)) {
-      setHora(horaDaAgenda);
-      setHoraFim(adicionarMinutos(horaDaAgenda, 30));
-    }
-
-    rotaCarregadaRef.current = chaveRota;
-  }, [appointments, searchParams]);
-
-  // ==========================================
-  // LISTA E FILTROS
-  // ==========================================
-
-  const todosCompromissos = useMemo(() => {
-    return appointments.filter(
-      (item) => item.tipo === "pessoal"
-    );
-  }, [appointments]);
-
-  const compromissos = useMemo(() => {
-    let lista = [...todosCompromissos];
-
-    if (filtro === "futuros") {
-      const hoje = hojeISO();
-
-      lista = lista.filter(
-        (item) => item.data >= hoje
-      );
-    }
-
-    if (filtro === "dia") {
-      lista = lista.filter(
-        (item) => item.data === dataFiltro
-      );
-    }
-
-    if (filtro === "concluidos") {
-      lista = lista.filter(
-        (item) => item.status === "concluido"
-      );
-    }
-
-    return lista.sort((a, b) => {
-      const primeiro = `${a.data || ""} ${a.hora || ""}`;
-      const segundo = `${b.data || ""} ${b.hora || ""}`;
-
-      if (
-        filtro === "todos" ||
-        filtro === "concluidos"
-      ) {
-        return segundo.localeCompare(primeiro);
-      }
-
-      return primeiro.localeCompare(segundo);
-    });
-  }, [todosCompromissos, filtro, dataFiltro]);
-
-  const quantidadeHoje = todosCompromissos.filter(
-    (item) =>
-      item.data === hojeISO() &&
-      item.status !== "cancelado"
-  ).length;
-
-  const quantidadeFuturos = todosCompromissos.filter(
-    (item) =>
-      item.data >= hojeISO() &&
-      item.status !== "cancelado" &&
-      item.status !== "concluido"
-  ).length;
-
-  const quantidadeConcluidos = todosCompromissos.filter(
-    (item) => item.status === "concluido"
-  ).length;
-
-  // ==========================================
-  // FORMULÁRIO
-  // ==========================================
-
-  function limparFormulario() {
-    setEditandoId(null);
-    setData(hojeISO());
-    setHora("09:00");
-    setHoraFim("09:30");
-    setTitulo("");
-    setAnotacoes("");
-    setCategoria("pessoal");
-    setStatus("confirmado");
-    setCriarLembrete(true);
-    setAntecedencia("0");
-    setTelefone("");
-    setMensagem("");
+    rota.current = chave;
+  }, [params,todos]);
+  useEffect(() => {
+    if (aberto) { refForm.current?.scrollIntoView({block:"start",behavior:"auto"}); refTitulo.current?.focus({preventScroll:true}); }
+  }, [aberto,editando]);
+  function fechar() {
+    if (lock.current) return;
+    setAberto(false); setEditando(null); setErro("");
+    if (params.toString()) setParams({}, {replace:true});
   }
-
-  function preencherEdicao(item, moverPagina = true) {
-    const lembrete = reminders.find(
-      (registro) =>
-        registro.appointmentId === item.id
-    );
-
-    setEditandoId(item.id);
-    setData(item.data || hojeISO());
-    setHora(item.hora || "09:00");
-
-    setHoraFim(
-      item.horaFim ||
-      adicionarMinutos(item.hora || "09:00", 30)
-    );
-
-    setTitulo(tituloCompromisso(item));
-    setAnotacoes(item.observacoes || "");
-    setCategoria(item.categoria || "pessoal");
-    setStatus(item.status || "confirmado");
-
-    setCriarLembrete(Boolean(lembrete));
-    setAntecedencia(
-      String(lembrete?.minutosAntes || 0)
-    );
-
-    setTelefone(
-      item.whatsappTelefone ||
-      lembrete?.whats ||
-      ""
-    );
-
-    setMensagem(
-      item.whatsappMensagem ||
-      lembrete?.message ||
-      ""
-    );
-
-    if (moverPagina) {
-      referenciaFormulario.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
-    }
-  }
-
-  async function solicitarNotificacoes() {
-    if (!("Notification" in window)) {
-      alert("Este navegador não suporta notificações.");
-      return;
-    }
-
-    if (Notification.permission === "denied") {
-      alert(
-        "As notificações estão bloqueadas nas configurações do navegador."
-      );
-      return;
-    }
-
+  async function salvar(e) {
+    e.preventDefault();
+    if (lock.current) return;
+    setErro("");
+    const duracao = minutos(dados.horaFim)-minutos(dados.hora);
+    const numero = dados.whatsappTelefone.replace(/\D/g, "");
+    if (!dados.titulo.trim()) { setErro("Informe o que precisa fazer."); return; }
+    if (!dataValida(dados.data) || !Number.isFinite(duracao) || duracao <= 0) { setErro("Confira a data e os horários. O término deve ser depois do início."); setExtras(true); return; }
+    if (numero && !/^[1-9]\d{7,14}$/.test(numero)) { setErro("Confira o telefone com código do país."); setExtras(true); return; }
+    if (editando && !todos.some(c => c.id === editando)) { setErro("Este compromisso já não está na lista. Feche e tente novamente."); return; }
+    lock.current=true; setSalvando(true);
     try {
-      const permissao =
-        await Notification.requestPermission();
-
-      if (permissao === "granted") {
-        alert("Notificações ativadas neste navegador.");
-      }
-    } catch (erro) {
-      console.error(
-        "Erro ao ativar notificações:",
-        erro
-      );
-    }
+      const registro = { data:dados.data, hora:dados.hora, horaFim:dados.horaFim, duracaoMin:duracao, clienteId:null, clienteNome:`Compromisso: ${dados.titulo.trim()}`, observacoes:dados.anotacoes.trim(), tipo:"pessoal", categoria:dados.categoria, status:dados.status,
+        lembreteAtivo:dados.lembreteAtivo, lembreteMinutosAntes:Number(dados.lembreteMinutosAntes), whatsappTelefone:numero, whatsappMensagem:dados.whatsappMensagem.trim() };
+      if (editando) await updateAppointment(editando,registro); else await addAppointment(registro);
+      setMensagem(editando ? "Alterações salvas." : "Compromisso criado.");
+      setFiltro("dia"); setDia(dados.data); setBusca(""); setAberto(false); setEditando(null);
+      if (params.toString()) setParams({}, {replace:true});
+    } catch { setErro("Não foi possível salvar. Confira a conexão e tente novamente."); }
+    finally { lock.current=false; setSalvando(false); }
   }
-
-  // ==========================================
-  // SALVAR / EDITAR
-  // ==========================================
-
-  async function salvar() {
-    if (salvando) return;
-
-    if (!titulo.trim()) {
-      alert("Informe o título do compromisso.");
-      return;
-    }
-
-    if (!dataValida(data)) {
-      alert("Selecione uma data válida.");
-      return;
-    }
-
-    if (
-      !horaValida(hora) ||
-      !horaValida(horaFim)
-    ) {
-      alert("Informe os horários corretamente.");
-      return;
-    }
-
-    const duracao = duracaoEmMinutos(
-      hora,
-      horaFim
-    );
-
-    if (duracao <= 0) {
-      alert(
-        "O horário de término deve ser posterior ao início."
-      );
-      return;
-    }
-
-    const numero = telefone.replace(/\D/g, "");
-
-    if (
-      numero &&
-      (numero.length < 8 || numero.length > 15)
-    ) {
-      alert(
-        "Confira o número do WhatsApp e o código do país."
-      );
-      return;
-    }
-
-    setSalvando(true);
-
+  async function acao(item,tipo) {
+    if (locks.current.has(item.id) || editando === item.id) return;
+    if (tipo === "excluir" && !window.confirm(`Excluir "${tituloItem(item)}"?`)) return;
+    locks.current.add(item.id); setOcupados(prev => [...prev,item.id]); setMensagem("");
     try {
-      const dados = {
-        data,
-        hora,
-        horaFim,
-        duracaoMin: duracao,
-        clienteId: null,
-        clienteNome: `Compromisso: ${titulo.trim()}`,
-        observacoes: anotacoes.trim(),
-        tipo: "pessoal",
-        categoria,
-        status,
-        whatsappTelefone: numero,
-        whatsappMensagem: mensagem.trim(),
-      };
-
-      let idCompromisso = editandoId;
-
-      if (editandoId) {
-        await updateAppointment(
-          editandoId,
-          dados
-        );
-      } else {
-        const novo = await addAppointment(dados);
-        idCompromisso = novo.id;
-      }
-
-      setReminders((anteriores) => {
-        const restantes = anteriores.filter(
-          (item) =>
-            item.appointmentId !== idCompromisso
-        );
-
-        if (!criarLembrete) {
-          return restantes;
-        }
-
-        const novoLembrete = {
-          id: gerarId(),
-          appointmentId: idCompromisso,
-          date: data,
-          time: hora,
-          minutosAntes: Number(antecedencia),
-          message:
-            mensagem.trim() ||
-            mensagemPadrao(
-              titulo.trim(),
-              data,
-              hora
-            ),
-          whats: numero,
-        };
-
-        return [
-          ...restantes,
-          novoLembrete,
-        ];
-      });
-
-      const eraEdicao = Boolean(editandoId);
-
-      limparFormulario();
-
-      alert(
-        eraEdicao
-          ? "Compromisso atualizado com sucesso."
-          : "Compromisso guardado com sucesso."
-      );
-    } catch (erro) {
-      console.error(
-        "Erro ao salvar compromisso:",
-        erro
-      );
-
-      alert(
-        "Não foi possível guardar o compromisso."
-      );
-    } finally {
-      setSalvando(false);
-    }
+      if (tipo === "excluir") await deleteAppointment(item.id);
+      else await updateAppointment(item.id,{status:tipo});
+      setMensagem(tipo === "excluir" ? "Compromisso excluído." : tipo === "concluido" ? "Compromisso concluído." : "Compromisso atualizado.");
+    } catch { setMensagem("Não foi possível atualizar o compromisso. Tente novamente."); }
+    finally { locks.current.delete(item.id); setOcupados(prev => prev.filter(id => id !== item.id)); }
   }
-
-  async function alterarStatus(id, novoStatus) {
-    try {
-      await updateAppointment(id, {
-        status: novoStatus,
-      });
-    } catch (erro) {
-      console.error(
-        "Erro ao atualizar status:",
-        erro
-      );
-
-      alert(
-        "Não foi possível atualizar o status."
-      );
-    }
+  function abrirWhats(item) {
+    const n = String(item.whatsappTelefone || "").replace(/\D/g, "");
+    if (!/^[1-9]\d{7,14}$/.test(n)) { setMensagem("Edite o compromisso e confira o telefone com código do país."); return; }
+    window.open(`https://wa.me/${n}?text=${encodeURIComponent(item.whatsappMensagem || mensagemPadrao(item))}`,"_blank","noopener,noreferrer");
   }
-
-  // ==========================================
-  // EXCLUSÃO
-  // ==========================================
-
-  async function excluir(id) {
-    if (
-      !window.confirm(
-        "Deseja remover este compromisso?"
-      )
-    ) {
-      return;
-    }
-
-    try {
-      await deleteAppointment(id);
-
-      setReminders((anteriores) =>
-        anteriores.filter(
-          (item) =>
-            item.appointmentId !== id
-        )
-      );
-
-      if (editandoId === id) {
-        limparFormulario();
-      }
-    } catch (erro) {
-      console.error(
-        "Erro ao remover compromisso:",
-        erro
-      );
-
-      alert(
-        "Não foi possível remover o compromisso."
-      );
-    }
-  }
-
-  async function limparDia() {
-    const doDia = todosCompromissos.filter(
-      (item) => item.data === dataFiltro
-    );
-
-    if (doDia.length === 0) {
-      alert(
-        "Não existem compromissos nesta data."
-      );
-      return;
-    }
-
-    const confirmado = window.confirm(
-      `Deseja remover ${doDia.length} compromisso(s) de ${formatarData(dataFiltro)}?`
-    );
-
-    if (!confirmado) return;
-
-    try {
-      await Promise.all(
-        doDia.map((item) =>
-          deleteAppointment(item.id)
-        )
-      );
-
-      const ids = new Set(
-        doDia.map((item) => item.id)
-      );
-
-      setReminders((anteriores) =>
-        anteriores.filter(
-          (item) =>
-            !ids.has(item.appointmentId)
-        )
-      );
-    } catch (erro) {
-      console.error(
-        "Erro ao limpar dia:",
-        erro
-      );
-
-      alert(
-        "Alguns compromissos podem não ter sido removidos."
-      );
-    }
-  }
-
-  // ==========================================
-  // WHATSAPP
-  // ==========================================
-
-  function mandarMensagem(item) {
-    const lembrete = reminders.find(
-      (registro) =>
-        registro.appointmentId === item.id
-    );
-
-    const numero =
-      item.whatsappTelefone ||
-      lembrete?.whats;
-
-    const texto =
-      item.whatsappMensagem ||
-      lembrete?.message ||
-      mensagemPadrao(
-        tituloCompromisso(item),
-        item.data,
-        item.hora
-      );
-
-    abrirWhatsApp(numero, texto);
-  }
-
-  // ==========================================
-  // INTERFACE
-  // ==========================================
-
-  return (
-    <div className="pfc container py-4">
-      <style>{`
-        .pfc {
-          max-width: 1480px;
-          color: #193440;
-        }
-
-        /* RESUMO - CONTRASTE PARA LIGHT E DARK */
-
-        .pfc .pfc-summary {
-          display: flex;
-          width: fit-content;
-          max-width: 100%;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: 25px;
-          padding: 13px 20px;
-          margin-bottom: 25px;
-          border: 1px solid rgba(124, 232, 214, 0.25);
-          border-radius: 13px;
-          background: #123b43;
-          color: #e6f7f4 !important;
-          box-shadow: 0 5px 18px rgba(0, 0, 0, 0.06);
-        }
-
-        .pfc .pfc-summary span {
-          color: #e6f7f4 !important;
-          font-size: 15px;
-        }
-
-        .pfc .pfc-summary strong {
-          color: #ffffff !important;
-          font-weight: 800;
-        }
-
-        .pfc-summary-item {
-          display: flex;
-          align-items: center;
-          gap: 9px;
-        }
-
-        /* CARTÕES */
-
-        .pfc .pfc-card {
-          padding: 24px;
-          margin-bottom: 22px;
-          border: 1px solid #e0e9ed;
-          border-radius: 18px;
-          background: #ffffff;
-          color: #193440;
-          box-shadow: 0 5px 24px rgba(18, 54, 68, 0.05);
-        }
-
-        .pfc-section-title {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          margin: 0 0 22px;
-          color: #183846;
-          font-size: 19px;
-          font-weight: 800;
-        }
-
-        .pfc-section-title svg {
-          color: #0f9c8c;
-        }
-
-        /* FORMULÁRIO */
-
-        .pfc label {
-          display: block;
-          margin-bottom: 7px;
-          color: #365463;
-          font-size: 13px;
-          font-weight: 700;
-        }
-
-        .pfc .form-control,
-        .pfc .form-select {
-          min-height: 43px;
-          border: 1px solid #d9e5e9;
-          border-radius: 10px;
-          background: #ffffff;
-          color: #193440;
-        }
-
-        .pfc .form-control:focus,
-        .pfc .form-select:focus {
-          border-color: #14b8a6;
-          box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.14);
-        }
-
-        .pfc .form-check-input {
-          min-height: auto;
-        }
-
-        .pfc .form-check-label {
-          display: inline;
-          margin: 0;
-          font-weight: 600;
-        }
-
-        /* LEMBRETES */
-
-        .pfc-reminder-box {
-          padding: 20px;
-          margin-top: 18px;
-          border: 1px solid #d9eee9;
-          border-radius: 13px;
-          background: #f1f9f7;
-          color: #193440;
-        }
-
-        .pfc-reminder-title {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          margin-bottom: 15px;
-          color: #146c64;
-          font-weight: 800;
-        }
-
-        /* BOTÕES */
-
-        .pfc-btn-primary {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 9px;
-          padding: 12px 20px;
-          border: none;
-          border-radius: 10px;
-          background: linear-gradient(
-            120deg,
-            #14b8a6,
-            #0f766e
-          );
-          color: #ffffff;
-          font-weight: 750;
-          cursor: pointer;
-          transition: transform 0.2s, box-shadow 0.2s;
-        }
-
-        .pfc-btn-primary:hover {
-          transform: translateY(-2px);
-          box-shadow: 0 8px 18px rgba(18, 143, 129, 0.17);
-        }
-
-        .pfc-btn-primary:disabled {
-          opacity: 0.6;
-          cursor: wait;
-        }
-
-        .pfc-btn-outline {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 7px;
-          padding: 10px 14px;
-          border: 1px solid #d3e0e4;
-          border-radius: 10px;
-          background: #ffffff;
-          color: #365361;
-          font-weight: 650;
-          cursor: pointer;
-        }
-
-        /* FILTROS */
-
-        .pfc-filters {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: end;
-          justify-content: space-between;
-          gap: 14px;
-        }
-
-        .pfc-filter-group {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: 9px;
-        }
-
-        /* LISTA DE COMPROMISSOS */
-
-        .pfc-item {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          flex-wrap: wrap;
-          gap: 16px;
-          padding: 18px;
-          margin-top: 11px;
-          border: 1px solid #e0eaed;
-          border-left: 4px solid #13a895;
-          border-radius: 12px;
-          background: #fbfdfd;
-          color: #193440;
-        }
-
-        .pfc-item.cancelado {
-          border-left-color: #e58a8a;
-          opacity: 0.75;
-        }
-
-        .pfc-item.concluido {
-          border-left-color: #4da77b;
-        }
-
-        .pfc-item-main {
-          display: flex;
-          align-items: flex-start;
-          gap: 15px;
-          min-width: 0;
-          flex: 1;
-        }
-
-        .pfc-date-box {
-          flex-shrink: 0;
-          min-width: 92px;
-          padding: 10px;
-          border-radius: 10px;
-          background: #eaf7f3;
-          color: #128274;
-          font-size: 13px;
-          font-weight: 800;
-          text-align: center;
-        }
-
-        .pfc-item-title {
-          margin-bottom: 5px;
-          color: #203d49;
-          font-size: 15px;
-          font-weight: 800;
-        }
-
-        .pfc-meta {
-          color: #718894;
-          font-size: 12px;
-          line-height: 1.6;
-          overflow-wrap: anywhere;
-        }
-
-        .pfc-category {
-          display: inline-block;
-          padding: 3px 9px;
-          margin-top: 7px;
-          border-radius: 20px;
-          background: #edf5f5;
-          color: #257e77;
-          font-size: 11px;
-          font-weight: 700;
-        }
-
-        .pfc-item-actions {
-          display: flex;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 7px;
-        }
-
-        .pfc-icon-button {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          width: 36px;
-          height: 36px;
-          border: 1px solid #d9e5e9;
-          border-radius: 9px;
-          background: #ffffff;
-          color: #3b6670;
-          cursor: pointer;
-        }
-
-        .pfc-icon-button:hover {
-          background: #e8f7f2;
-          color: #0c8c7c;
-        }
-
-        .pfc-icon-button.whatsapp {
-          background: #e6f6ed;
-          border-color: #bde8d0;
-          color: #128c62;
-        }
-
-        .pfc-icon-button.delete {
-          color: #c34c55;
-        }
-
-        .pfc-icon-button.delete:hover {
-          background: #fff0f1;
-        }
-
-        .pfc-empty {
-          padding: 36px 18px;
-          color: #7a929c;
-          text-align: center;
-        }
-
-        .pfc-note {
-          display: flex;
-          gap: 9px;
-          margin-top: 13px;
-          color: #728b93;
-          font-size: 12px;
-          line-height: 1.6;
-        }
-
-        .pfc-note svg {
-          flex-shrink: 0;
-          margin-top: 2px;
-        }
-
-        .pfc button:focus-visible {
-          outline: 3px solid #9ee7d7;
-          outline-offset: 3px;
-        }
-
-        /* MODO ESCURO */
-
-        :root[data-proflex-theme="dark"]
-        .pfc .pfc-summary {
-          background: #123b43;
-          border-color: rgba(124, 232, 214, 0.35);
-          color: #e6f7f4 !important;
-        }
-
-        :root[data-proflex-theme="dark"]
-        .pfc .pfc-summary span {
-          color: #e6f7f4 !important;
-        }
-
-        :root[data-proflex-theme="dark"]
-        .pfc .pfc-summary strong {
-          color: #ffffff !important;
-        }
-
-        /* RESPONSIVIDADE */
-
-        @media (max-width: 768px) {
-          .pfc .pfc-card {
-            padding: 18px;
-          }
-
-          .pfc .pfc-summary {
-            width: 100%;
-            gap: 15px;
-            padding: 15px;
-          }
-
-          .pfc-item {
-            align-items: stretch;
-          }
-
-          .pfc-item-actions {
-            width: 100%;
-          }
-
-          .pfc-item-actions .form-select {
-            flex: 1;
-          }
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-          .pfc * {
-            transition: none !important;
-          }
-        }
-      `}</style>
-
-      {/* ======================================
-          RESUMO COMPACTO
-          ====================================== */}
-
-      <div className="pfc-summary">
-        <div className="pfc-summary-item">
-          <CalendarDays size={19} color="#7ce8d6" />
-
-          <span>
-            Hoje:{" "}
-            <strong style={{ color: "#ffffff" }}>
-              {quantidadeHoje}
-            </strong>
-          </span>
-        </div>
-
-        <div className="pfc-summary-item">
-          <Clock3 size={19} color="#7ce8d6" />
-
-          <span>
-            Próximos:{" "}
-            <strong style={{ color: "#ffffff" }}>
-              {quantidadeFuturos}
-            </strong>
-          </span>
-        </div>
-
-        <div className="pfc-summary-item">
-          <CheckCircle2 size={19} color="#7ce8d6" />
-
-          <span>
-            Concluídos:{" "}
-            <strong style={{ color: "#ffffff" }}>
-              {quantidadeConcluidos}
-            </strong>
-          </span>
-        </div>
-      </div>
-
-      {/* ======================================
-          NOVO COMPROMISSO / EDIÇÃO
-          ====================================== */}
-
-      <section
-        className="pfc-card"
-        ref={referenciaFormulario}
-      >
-        <h3 className="pfc-section-title">
-          {editandoId ? (
-            <Pencil size={23} />
-          ) : (
-            <Plus size={23} />
-          )}
-
-          {editandoId
-            ? "Editar compromisso"
-            : "Novo compromisso"}
-        </h3>
-
-        <div className="row g-3">
-          <div className="col-md-4">
-            <label htmlFor="pfc-data">
-              Data
-            </label>
-
-            <input
-              id="pfc-data"
-              type="date"
-              className="form-control"
-              value={data}
-              onChange={(e) =>
-                setData(e.target.value)
-              }
-            />
+  const campos = (id,label,conteudo) => <div><label htmlFor={id}>{label}</label>{conteudo}</div>;
+  return <main className="pfc-simple container py-4">
+    <style>{`
+      .pfc-simple {--pf-card:#fff;--pf-ink:#193440;--pf-muted:#64748b;--pf-line:#dce7eb;--pf-soft:#edf7f5;--pf-accent:#0f766e;max-width:1120px;color:var(--pf-ink);padding-bottom:100px!important}
+      :root[data-proflex-theme="dark"] .pfc-simple {--pf-card:#172b34;--pf-ink:#e7f2f5;--pf-muted:#b2c5ce;--pf-line:#39505b;--pf-soft:#203e40;--pf-accent:#0f766e}
+      .pfc-simple h1,.pfc-simple h2,.pfc-simple h3,.pfc-simple label,.pfc-simple strong {color:var(--pf-ink)}
+      .pfc-simple h1{font-size:clamp(23px,3vw,30px);font-weight:750;margin:0}.pfc-simple h2{font-size:20px;margin:0;font-weight:700}
+      .pfc-simple .pfc-muted{color:var(--pf-muted);font-size:14px}.pfc-simple .pfc-panel{background:var(--pf-card);border:1px solid var(--pf-line);border-radius:16px;padding:20px;margin:16px 0;scroll-margin-top:85px}
+      .pfc-simple button,.pfc-simple .pfc-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;border-radius:9px;padding:8px 13px;border:1px solid var(--pf-line);background:var(--pf-card);color:var(--pf-ink);font-weight:600;text-decoration:none;cursor:pointer}
+      .pfc-simple .pfc-primary{background:var(--pf-accent);color:#fff;border-color:var(--pf-accent)}.pfc-simple button:disabled{opacity:.5;cursor:not-allowed}.pfc-simple button:focus-visible,.pfc-simple a:focus-visible{outline:3px solid #5eead4;outline-offset:2px}
+      .pfc-simple .pfc-danger{color:#c84b55}.pfc-simple .pfc-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.pfc-simple .pfc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.pfc-simple label{display:block;font-weight:650;font-size:14px;margin-bottom:6px}
+      .pfc-simple .pfc-input{width:100%;min-height:44px;background:var(--pf-card);color:var(--pf-ink);border:1px solid var(--pf-line);border-radius:9px;padding:10px;font:inherit;min-width:0}.pfc-simple .pfc-input:focus{outline:2px solid #14b8a6;outline-offset:1px}
+      .pfc-simple .pfc-choice{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--pf-soft);padding:12px;border-radius:10px}.pfc-simple .pfc-choice label{margin:0;display:inline-flex;gap:9px;align-items:center}.pfc-simple .pfc-choice select{width:auto;max-width:100%}.pfc-simple input[type=checkbox]{width:19px;height:19px;accent-color:#0f766e}
+      .pfc-simple .pfc-item{padding:16px;border:1px solid var(--pf-line);border-left:5px solid var(--pfc-state);border-radius:11px;margin:10px 0;background:color-mix(in srgb,var(--pf-card) 92%,var(--pfc-state))}.pfc-simple .pfc-status{border:1px solid var(--pfc-state);padding:4px 9px;border-radius:20px}.pfc-simple .pfc-item[data-situacao="aviso"],.pfc-simple .pfc-item[data-situacao="andamento"]{background:color-mix(in srgb,var(--pf-card) 82%,var(--pfc-state))}.pfc-simple .pfc-item h3{font-size:17px;margin:0 0 5px;overflow-wrap:anywhere}.pfc-simple .pfc-date{font-size:13px;font-weight:700;color:var(--pf-muted);margin-bottom:5px}.pfc-simple .pfc-note{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}.pfc-simple .pfc-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}.pfc-simple .pfc-status{font-size:13px;font-weight:600;color:var(--pf-muted)}
+      @media(max-width:600px){.pfc-simple .pfc-panel{padding:15px}.pfc-simple .pfc-grid{grid-template-columns:1fr}.pfc-simple .pfc-row{align-items:flex-start}.pfc-simple .pfc-actions button{flex:1 1 auto}.pfc-simple .pfc-head button{width:100%}}
+    `}</style>
+    <div className="pfc-row pfc-head"><div><h1>Compromissos</h1><div className="pfc-muted">Organize suas tarefas e compromissos.</div></div><button type="button" className="pfc-primary" disabled={aberto} onClick={() => abrirNovo()}><Plus size={19}/> Novo compromisso</button></div>
+    {aberto && <section className="pfc-panel" ref={refForm}>
+      <div className="pfc-row mb-3"><h2>{editando ? "Editar compromisso" : "Novo compromisso"}</h2><button type="button" disabled={salvando} onClick={fechar} aria-label="Fechar formulário"><X size={18}/></button></div>
+      <form onSubmit={salvar}>
+        <fieldset disabled={salvando} style={{border:0,padding:0,margin:0,minWidth:0}}>
+          <label htmlFor="pfcs-titulo">O que precisa fazer?</label><input id="pfcs-titulo" ref={refTitulo} className="pfc-input mb-3" required maxLength={200} value={dados.titulo} onChange={e=>alterar("titulo",e.target.value)} placeholder="Ex.: Reunião, ligar para fornecedor..."/>
+          <div className="pfc-grid mb-3">
+            {campos("pfcs-data","Data",<input id="pfcs-data" className="pfc-input" type="date" required value={dados.data} onChange={e=>alterar("data",e.target.value)}/>)}
+            {campos("pfcs-hora","Horário",<input id="pfcs-hora" className="pfc-input" type="time" required value={dados.hora} onChange={e=>setDados(prev=>({...prev,hora:e.target.value,horaFim:fimPadrao(e.target.value)}))}/>)}
           </div>
-
-          <div className="col-md-4">
-            <label htmlFor="pfc-hora">
-              Hora inicial
-            </label>
-
-            <input
-              id="pfc-hora"
-              type="time"
-              className="form-control"
-              value={hora}
-              onChange={(e) => {
-                const novaHora = e.target.value;
-
-                setHora(novaHora);
-                setHoraFim(
-                  adicionarMinutos(novaHora, 30)
-                );
-              }}
-            />
+          <div className="pfc-choice"><label><input type="checkbox" checked={dados.lembreteAtivo} onChange={e=>alterar("lembreteAtivo",e.target.checked)}/><Bell size={17}/> Lembrar-me</label>{dados.lembreteAtivo && <select aria-label="Quando lembrar" className="pfc-input" value={dados.lembreteMinutosAntes} onChange={e=>alterar("lembreteMinutosAntes",e.target.value)}>{antecedencias.map(n=><option key={n} value={n}>{n===0?"No horário":n===1440?"1 dia antes":n===60?"1 hora antes":`${n} min antes`}</option>)}</select>}</div>
+          {dados.lembreteAtivo && <div className="pfc-muted mt-2">O aviso aparece no ProFlex aberto, em qualquer página interna.</div>}
+          <button type="button" className="mt-3" aria-expanded={extras} onClick={()=>setExtras(v=>!v)}><ChevronDown size={17}/> {extras ? "Ocultar opções" : "Mais opções"}</button>
+          {extras && <div className="pfc-grid mt-3">
+            {campos("pfcs-fim","Horário de término",<input id="pfcs-fim" className="pfc-input" type="time" required value={dados.horaFim} onChange={e=>alterar("horaFim",e.target.value)}/>)}
+            {campos("pfcs-cat","Categoria",<select id="pfcs-cat" className="pfc-input" value={dados.categoria} onChange={e=>alterar("categoria",e.target.value)}>{categorias.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select>)}
+            {campos("pfcs-nota","Anotações (opcional)",<textarea id="pfcs-nota" className="pfc-input" rows={3} value={dados.anotacoes} onChange={e=>alterar("anotacoes",e.target.value)}/>)}
+            {campos("pfcs-tel","WhatsApp (opcional)",<input id="pfcs-tel" className="pfc-input" type="tel" placeholder="Número com código do país" value={dados.whatsappTelefone} onChange={e=>alterar("whatsappTelefone",e.target.value)}/>)}
+            {campos("pfcs-msg","Mensagem do WhatsApp (opcional)",<textarea id="pfcs-msg" className="pfc-input" rows={2} value={dados.whatsappMensagem} onChange={e=>alterar("whatsappMensagem",e.target.value)}/>)}
+          </div>}
+          {erro && <p role="alert" className="text-danger mt-3 mb-0">{erro}</p>}
+          <div className="pfc-actions mt-3"><button className="pfc-primary" type="submit">{salvando?"Salvando...":editando?"Salvar alterações":"Salvar compromisso"}</button><button type="button" onClick={fechar}>Cancelar</button></div>
+        </fieldset>
+      </form>
+    </section>}
+    <section className="pfc-panel">
+      <div className="pfc-row mb-3"><h2>Minha lista</h2><Link className="pfc-link" to="/agenda"><CalendarDays size={17}/> Agenda</Link></div>
+      <div className="pfc-actions mb-3">{[["proximos","Próximos"],["hoje","Hoje"],["atrasados","Atrasados"],["todos","Todos"],["concluidos","Concluídos"],["dia","Por data"]].map(([v,l])=><button key={v} type="button" className={filtro===v?"pfc-primary":""} aria-pressed={filtro===v} onClick={()=>setFiltro(v)}>{l}</button>)}</div>
+      <div className="pfc-grid mb-3"><input aria-label="Buscar compromisso" placeholder="Buscar compromisso" className="pfc-input" value={busca} onChange={e=>setBusca(e.target.value)}/>{filtro==="dia" && <input aria-label="Data dos compromissos" className="pfc-input" type="date" value={dia} onChange={e=>setDia(e.target.value)}/>}</div>
+      {mensagem && <p role="status" className="pfc-muted mb-3">{mensagem}</p>}
+      {!lista.length && <div className="pfc-muted text-center py-4">Nenhum compromisso neste período.</div>}
+      {lista.map(item=>{
+        const bloqueado=ocupados.includes(item.id)||editando===item.id;
+        const avisoAntigo = ativo(item) && item.lembreteAtivo === undefined && Boolean(legado(item));
+        const visual = situacaoCompromissoPF(item,agora);
+        return <article className="pfc-item" data-situacao={visual.key} style={{"--pfc-state":visual.color}} key={item.id}>
+          <div className="pfc-row"><div className="pfc-date"><Clock3 size={15}/> {formatarData(item.data)} · {item.hora || "--:--"}{item.horaFim?` – ${item.horaFim}`:""}</div><span className="pfc-status">{visual.label}</span></div>
+          <h3>{tituloItem(item)}</h3>
+          {item.observacoes && <p className="pfc-note pfc-muted">{item.observacoes}</p>}
+          {ativo(item)&&item.lembreteAtivo===true && <span className="pfc-muted"><Bell size={14}/> Aviso {Number(item.lembreteMinutosAntes)===0?"no horário":Number(item.lembreteMinutosAntes)===1440?"1 dia antes":`${Number(item.lembreteMinutosAntes)} min antes`}</span>}
+          {avisoAntigo && <div className="pfc-muted"><Bell size={14}/> Aviso antigo: edite e salve para ativá-lo.</div>}
+          <div className="pfc-actions">
+            <button type="button" disabled={bloqueado||aberto} onClick={()=>abrirEdicao(item)}><Pencil size={16}/> Editar</button>
+            {ativo(item)?<><button type="button" disabled={bloqueado} onClick={()=>acao(item,"concluido")}><CheckCircle2 size={16}/> Concluir</button><button type="button" disabled={bloqueado} onClick={()=>acao(item,"cancelado")}>Cancelar</button></>:<button type="button" disabled={bloqueado} onClick={()=>acao(item,"confirmado")}>Reabrir</button>}
+            {item.whatsappTelefone && <button type="button" disabled={bloqueado} onClick={()=>abrirWhats(item)}><MessageCircle size={16}/> WhatsApp</button>}
+            <button type="button" className="pfc-danger" disabled={bloqueado} onClick={()=>acao(item,"excluir")}><Trash2 size={16}/> Excluir</button>
           </div>
-
-          <div className="col-md-4">
-            <label htmlFor="pfc-hora-fim">
-              Hora final
-            </label>
-
-            <input
-              id="pfc-hora-fim"
-              type="time"
-              className="form-control"
-              value={horaFim}
-              onChange={(e) =>
-                setHoraFim(e.target.value)
-              }
-            />
-          </div>
-
-          <div className="col-md-8">
-            <label htmlFor="pfc-titulo">
-              O que precisa fazer?
-            </label>
-
-            <input
-              id="pfc-titulo"
-              type="text"
-              className="form-control"
-              placeholder="Ex.: Ligar para paciente, reunião, compromisso pessoal..."
-              value={titulo}
-              onChange={(e) =>
-                setTitulo(e.target.value)
-              }
-            />
-          </div>
-
-          <div className="col-md-4">
-            <label htmlFor="pfc-categoria">
-              Categoria
-            </label>
-
-            <select
-              id="pfc-categoria"
-              className="form-select"
-              value={categoria}
-              onChange={(e) =>
-                setCategoria(e.target.value)
-              }
-            >
-              {categorias.map((opcao) => (
-                <option
-                  key={opcao.value}
-                  value={opcao.value}
-                >
-                  {opcao.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="col-md-8">
-            <label htmlFor="pfc-anotacoes">
-              Anotações
-            </label>
-
-            <textarea
-              id="pfc-anotacoes"
-              className="form-control"
-              rows={2}
-              placeholder="Informações importantes sobre o compromisso"
-              value={anotacoes}
-              onChange={(e) =>
-                setAnotacoes(e.target.value)
-              }
-            />
-          </div>
-
-          <div className="col-md-4">
-            <label htmlFor="pfc-status">
-              Status
-            </label>
-
-            <select
-              id="pfc-status"
-              className="form-select"
-              value={status}
-              onChange={(e) =>
-                setStatus(e.target.value)
-              }
-            >
-              <option value="confirmado">
-                Confirmado
-              </option>
-
-              <option value="concluido">
-                Concluído
-              </option>
-
-              <option value="cancelado">
-                Cancelado
-              </option>
-            </select>
-          </div>
-        </div>
-
-        {/* ======================================
-            LEMBRETES
-            ====================================== */}
-
-        <div className="pfc-reminder-box">
-          <div className="form-check mb-3">
-            <input
-              id="pfc-ativar-lembrete"
-              type="checkbox"
-              className="form-check-input"
-              checked={criarLembrete}
-              onChange={(e) =>
-                setCriarLembrete(e.target.checked)
-              }
-            />
-
-            <label
-              className="form-check-label"
-              htmlFor="pfc-ativar-lembrete"
-            >
-              <Bell
-                size={15}
-                className="me-2"
-              />
-              Criar lembrete
-            </label>
-          </div>
-
-          {criarLembrete && (
-            <>
-              <div className="pfc-reminder-title">
-                <Bell size={17} />
-                Configuração do lembrete
-              </div>
-
-              <div className="row g-3">
-                <div className="col-md-4">
-                  <label htmlFor="pfc-antes">
-                    Quando avisar?
-                  </label>
-
-                  <select
-                    id="pfc-antes"
-                    className="form-select"
-                    value={antecedencia}
-                    onChange={(e) =>
-                      setAntecedencia(
-                        e.target.value
-                      )
-                    }
-                  >
-                    <option value="0">
-                      No horário
-                    </option>
-
-                    <option value="10">
-                      10 minutos antes
-                    </option>
-
-                    <option value="30">
-                      30 minutos antes
-                    </option>
-
-                    <option value="60">
-                      1 hora antes
-                    </option>
-
-                    <option value="1440">
-                      1 dia antes
-                    </option>
-                  </select>
-                </div>
-
-                <div className="col-md-4">
-                  <label htmlFor="pfc-telefone">
-                    WhatsApp (opcional)
-                  </label>
-
-                  <input
-                    id="pfc-telefone"
-                    type="tel"
-                    className="form-control"
-                    placeholder="Ex.: 31612345678"
-                    value={telefone}
-                    onChange={(e) =>
-                      setTelefone(e.target.value)
-                    }
-                  />
-                </div>
-
-                <div className="col-md-4 d-flex align-items-end">
-                  <button
-                    type="button"
-                    className="pfc-btn-outline w-100"
-                    onClick={solicitarNotificacoes}
-                  >
-                    <Bell size={16} />
-                    Ativar notificações
-                  </button>
-                </div>
-
-                <div className="col-12">
-                  <label htmlFor="pfc-mensagem">
-                    Mensagem do lembrete / WhatsApp
-                  </label>
-
-                  <textarea
-                    id="pfc-mensagem"
-                    className="form-control"
-                    rows={2}
-                    placeholder="Ex.: Lembrar de telefonar às 14h"
-                    value={mensagem}
-                    onChange={(e) =>
-                      setMensagem(e.target.value)
-                    }
-                  />
-                </div>
-              </div>
-
-              <div className="pfc-note">
-                <Info size={16} />
-
-                <span>
-                  Os lembretes funcionam enquanto
-                  o ProFlex estiver aberto no navegador.
-                  O botão WhatsApp abre a conversa com
-                  uma mensagem pronta, mas o envio
-                  precisa ser confirmado manualmente.
-                </span>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* BOTÕES DO FORMULÁRIO */}
-
-        <div className="d-flex flex-wrap gap-2 mt-4">
-          <button
-            type="button"
-            className="pfc-btn-primary"
-            onClick={salvar}
-            disabled={salvando}
-          >
-            <Save size={18} />
-
-            {salvando
-              ? "A guardar..."
-              : editandoId
-                ? "Guardar alterações"
-                : "Guardar compromisso"}
-          </button>
-
-          {editandoId && (
-            <button
-              type="button"
-              className="pfc-btn-outline"
-              onClick={limparFormulario}
-            >
-              <X size={17} />
-              Cancelar edição
-            </button>
-          )}
-        </div>
-
-        <div className="pfc-note">
-          <ShieldCheck size={16} />
-
-          <span>
-            O compromisso também aparecerá na Agenda
-            geral. A duração será registada, mas o
-            bloqueio automático de todo o intervalo
-            ainda será implementado.
-          </span>
-        </div>
-      </section>
-
-      {/* ======================================
-          FILTROS
-          ====================================== */}
-
-      <section className="pfc-card">
-        <h3 className="pfc-section-title">
-          <Filter size={23} />
-          Consultar compromissos
-        </h3>
-
-        <div className="pfc-filters">
-          <div className="pfc-filter-group">
-            <div>
-              <label htmlFor="pfc-filtro">
-                Mostrar
-              </label>
-
-              <select
-                id="pfc-filtro"
-                className="form-select"
-                value={filtro}
-                onChange={(e) =>
-                  setFiltro(e.target.value)
-                }
-              >
-                <option value="futuros">
-                  Hoje e futuros
-                </option>
-
-                <option value="dia">
-                  Data selecionada
-                </option>
-
-                <option value="todos">
-                  Todos os compromissos
-                </option>
-
-                <option value="concluidos">
-                  Concluídos
-                </option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="pfc-data-filtro">
-                Data para consultar
-              </label>
-
-              <input
-                id="pfc-data-filtro"
-                type="date"
-                className="form-control"
-                value={dataFiltro}
-                onChange={(e) =>
-                  setDataFiltro(e.target.value)
-                }
-              />
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-outline-danger"
-            onClick={limparDia}
-          >
-            <Trash2
-              size={16}
-              className="me-2"
-            />
-            Limpar dia
-          </button>
-        </div>
-
-        <div className="pfc-note">
-          <Info size={16} />
-
-          <span>
-            A data de consulta serve apenas
-            para filtrar a lista.
-          </span>
-        </div>
-      </section>
-
-      {/* ======================================
-          LISTA DE COMPROMISSOS
-          ====================================== */}
-
-      <section className="pfc-card">
-        <h3 className="pfc-section-title">
-          <ListTodo size={23} />
-
-          Minha lista
-
-          <span className="badge bg-secondary ms-2">
-            {compromissos.length}
-          </span>
-        </h3>
-
-        {compromissos.length === 0 && (
-          <div className="pfc-empty">
-            <CalendarDays
-              size={32}
-              className="mb-3"
-            />
-
-            <p className="mb-0">
-              Nenhum compromisso encontrado
-              neste período.
-            </p>
-          </div>
-        )}
-
-        {compromissos.map((item) => {
-          const nome = tituloCompromisso(item);
-
-          const categoriaAtual = categorias.find(
-            (opcao) =>
-              opcao.value === item.categoria
-          );
-
-          const lembrete = reminders.find(
-            (registro) =>
-              registro.appointmentId === item.id
-          );
-
-          const temWhatsApp = Boolean(
-            item.whatsappTelefone ||
-            lembrete?.whats
-          );
-
-          return (
-            <article
-              className={`pfc-item ${item.status || ""}`}
-              key={item.id}
-            >
-              <div className="pfc-item-main">
-                <div className="pfc-date-box">
-                  {formatarData(item.data)}
-                </div>
-
-                <div>
-                  <div className="pfc-item-title">
-                    {nome}
-                  </div>
-
-                  <div className="pfc-meta">
-                    <Clock3
-                      size={13}
-                      className="me-1"
-                    />
-
-                    {item.hora || "--:--"}
-
-                    {item.horaFim
-                      ? ` – ${item.horaFim}`
-                      : ""}
-
-                    {item.observacoes && (
-                      <div>
-                        {item.observacoes}
-                      </div>
-                    )}
-                  </div>
-
-                  <span className="pfc-category">
-                    {categoriaAtual?.label || "Pessoal"}
-                  </span>
-                </div>
-              </div>
-
-              <div className="pfc-item-actions">
-                <select
-                  className="form-select form-select-sm"
-                  style={{ width: "auto" }}
-                  aria-label={`Estado de ${nome}`}
-                  value={item.status || "confirmado"}
-                  onChange={(e) =>
-                    alterarStatus(
-                      item.id,
-                      e.target.value
-                    )
-                  }
-                >
-                  <option value="confirmado">
-                    Confirmado
-                  </option>
-
-                  <option value="concluido">
-                    Concluído
-                  </option>
-
-                  <option value="cancelado">
-                    Cancelado
-                  </option>
-                </select>
-
-                {temWhatsApp && (
-                  <button
-                    type="button"
-                    className="pfc-icon-button whatsapp"
-                    title="Abrir mensagem no WhatsApp"
-                    aria-label={`Abrir WhatsApp para ${nome}`}
-                    onClick={() =>
-                      mandarMensagem(item)
-                    }
-                  >
-                    <MessageCircle size={18} />
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  className="pfc-icon-button"
-                  title="Editar compromisso"
-                  aria-label={`Editar ${nome}`}
-                  onClick={() =>
-                    preencherEdicao(item)
-                  }
-                >
-                  <Pencil size={17} />
-                </button>
-
-                <button
-                  type="button"
-                  className="pfc-icon-button delete"
-                  title="Remover compromisso"
-                  aria-label={`Remover ${nome}`}
-                  onClick={() =>
-                    excluir(item.id)
-                  }
-                >
-                  <Trash2 size={17} />
-                </button>
-              </div>
-            </article>
-          );
-        })}
-      </section>
-    </div>
-  );
+        </article>;
+      })}
+    </section>
+  </main>;
 }

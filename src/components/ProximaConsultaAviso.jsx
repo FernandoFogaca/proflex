@@ -342,9 +342,7 @@ export default function ProximaConsultaAviso() {
     const candidatos = [];
 
     for (const item of appointments || []) {
-      if (!item?.id || !item?.clienteId) {
-        continue;
-      }
+      if (!item?.id) continue;
 
       const status = String(
         item.status || ""
@@ -358,14 +356,10 @@ export default function ProximaConsultaAviso() {
         .toLowerCase()
         .trim();
 
-      // Ignora atendimentos inativos e compromissos.
-      if (
-        STATUS_INATIVOS.has(status) ||
-        tipo === "pessoal" ||
-        tipo === "compromisso"
-      ) {
-        continue;
-      }
+      // PF_COMPROMISSOS_AVISOS: os avisos vêm do compromisso da conta autenticada.
+      const compromisso = tipo === "pessoal" || tipo === "compromisso";
+      if (STATUS_INATIVOS.has(status)) continue;
+      if (compromisso ? item.lembreteAtivo !== true : !item.clienteId) continue;
 
       const inicio = inicioDaConsulta(item);
 
@@ -380,8 +374,12 @@ export default function ProximaConsultaAviso() {
         },
       ];
 
-      // Lembrete opcional 15 minutos antes.
-      if (antecedencia === "15") {
+      // Um único aviso por compromisso, no horário escolhido.
+      if (compromisso) {
+        const minutosAntes = Number(item.lembreteMinutosAntes);
+        if (![0, 10, 15, 30, 60, 1440].includes(minutosAntes)) continue;
+        eventos.splice(0, eventos.length, { tipo: "compromisso", instante: inicio - minutosAntes * MINUTO });
+      } else if (antecedencia === "15") {
         eventos.push({
           tipo: "antes",
           instante: inicio - 15 * MINUTO,
@@ -406,6 +404,7 @@ export default function ProximaConsultaAviso() {
             tipo: evento.tipo,
             hora: item.hora,
             instante: evento.instante,
+            minutosAntes: compromisso ? Number(item.lembreteMinutosAntes) : 0,
           });
         }
       }
@@ -763,7 +762,7 @@ export default function ProximaConsultaAviso() {
               <strong>
                 {aviso.tipo === "teste"
                   ? "Teste de lembrete"
-                  : "Próxima consulta"}
+                  : aviso.tipo === "compromisso" ? "Lembrete de compromisso" : "Próxima consulta"}
               </strong>
 
               <div
@@ -776,15 +775,17 @@ export default function ProximaConsultaAviso() {
                   ? "Começa agora"
                   : aviso.tipo === "antes"
                     ? "Faltam 15 minutos"
-                    : "Aviso de demonstração"}
+                    : aviso.tipo === "compromisso"
+                      ? (aviso.minutosAntes === 0 ? "Começa agora" : aviso.minutosAntes === 1440 ? "Amanhã" : `Faltam ${aviso.minutosAntes} minutos`)
+                      : "Aviso de demonstração"}
 
                 {aviso.hora
                   ? ` · ${aviso.hora}`
                   : ""}
               </div>
 
-              <Link to="/agenda">
-                Ver agenda
+              <Link to={aviso.tipo === "compromisso" ? "/compromissos" : "/agenda"}>
+                {aviso.tipo === "compromisso" ? "Ver compromissos" : "Ver agenda"}
               </Link>
             </div>
 

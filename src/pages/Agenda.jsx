@@ -2,6 +2,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useApp } from "../context/AppContext.jsx";
+import { compromissoPF, situacaoCompromissoPF, instanteAvisoPF, diaLocalPF, conflitosIntervaloPF } from "../services/compromissosHorario.js";
+// PF_COMPROMISSOS_CORES_V1
 import {
   Activity,
   ArrowRight,
@@ -411,6 +413,8 @@ export default function Agenda() {
     appointmentsByTime,
   ]);
 
+  const duracaoSlotPF = Math.max(5, Number(selectedProfessional?.duracaoConsulta || selectedProfessional?.duracaoMin || 60) || 60);
+  const ocupacaoPF = time => conflitosIntervaloPF(dayAppointments,selectedDate,time,duracaoSlotPF);
   const metrics = useMemo(() => {
     const active = dayAppointments.filter(
       (item) => !isCancelled(item)
@@ -422,14 +426,11 @@ export default function Agenda() {
         (item) => normalizeStatus(item.status) === "confirmado"
       ).length,
       completed: active.filter(isCompleted).length,
-      available: slots.filter(
-        (time) =>
-          !(appointmentsByTime[time] || []).some(
-            (item) => !isCancelled(item)
-          )
-      ).length,
+      available: slots.filter(time => !isPast(selectedDate,time) &&
+        !(appointmentsByTime[time] || []).some(item => !isCancelled(item)) &&
+        !ocupacaoPF(time).length).length,
     };
-  }, [dayAppointments, slots, appointmentsByTime]);
+  }, [dayAppointments, slots, appointmentsByTime, selectedDate, duracaoSlotPF, clock]);
 
   const monthDays = useMemo(() => {
     const first = parseDate(selectedDate);
@@ -472,9 +473,10 @@ export default function Agenda() {
     });
   }, [clients, selectedDate]);
 
-  const dayReminders = reminders
-    .filter((item) => item.date === selectedDate)
-    .sort((a, b) => minutes(a.time) - minutes(b.time));
+  const dayReminders = filteredAppointments.map(item => ({item, instante:instanteAvisoPF(item)}))
+    .filter(r => r.instante !== null && diaLocalPF(r.instante) === selectedDate)
+    .sort((a,b) => a.instante-b.instante);
+  const lembretesLocaisPF = Array.isArray(reminders) ? reminders.length : 0;
 
   // =====================================================
   // BUSCA GLOBAL
@@ -618,6 +620,9 @@ export default function Agenda() {
       return;
     }
 
+    const conflitos = ocupacaoPF(time);
+    if (conflitos.length === 1) { setAppointmentModal(conflitos[0]); return; }
+    if (conflitos.length > 1) { setSlotModal({time, appointments:conflitos}); return; }
     if (!isPast(selectedDate, time)) {
       setSlotModal({ time, appointments: [] });
     }
@@ -671,7 +676,7 @@ export default function Agenda() {
   }
 
   function openTimeSlotAfterAdd(time) {
-    setSlotModal({ time, appointments: [] });
+    openTimeSlot(time);
   }
 
   function removeTime(time) {
@@ -679,7 +684,7 @@ export default function Agenda() {
       (item) => !isCancelled(item)
     );
 
-    if (occupied) {
+    if (occupied || ocupacaoPF(time).length) {
       alert("Não é possível remover um horário com agendamento.");
       return;
     }
@@ -806,7 +811,7 @@ export default function Agenda() {
   }
 
   function renderAppointment(item) {
-    const style = statusStyle(item.status);
+    const style = compromissoPF(item) ? situacaoCompromissoPF(item) : statusStyle(item.status);
 
     return (
       <button
@@ -842,6 +847,7 @@ export default function Agenda() {
     const items = appointmentsByTime[time] || [];
     const active = items.filter((item) => !isCancelled(item));
     const past = isPast(selectedDate, time);
+    const conflitos = ocupacaoPF(time);
 
     return (
       <div className="pf-time-row" key={time}>
@@ -850,6 +856,10 @@ export default function Agenda() {
         <div className="pf-time-content">
           {active.length > 0 ? (
             active.map(renderAppointment)
+          ) : conflitos.length ? (
+            <button type="button" className="pf-available" style={{background:"#fff7e6",color:"#92400e",borderColor:"#d97706"}} onClick={()=>openTimeSlot(time)}>
+              <span><Clock3 size={15}/> Intervalo ocupado</span><strong>Ver agendamento</strong>
+            </button>
           ) : (
             <button
               className="pf-available"
@@ -874,6 +884,8 @@ export default function Agenda() {
           onClick={() => {
             if (active.length > 0) {
               setAppointmentModal(active[0]);
+            } else if (conflitos.length) {
+              openTimeSlot(time);
             } else if (
               window.confirm(`Remover o horário ${time}?`)
             ) {
@@ -1733,7 +1745,7 @@ export default function Agenda() {
                 className="small text-muted"
                 style={{ paddingTop: 4 }}
               >
-                {metrics.total} atendimento(s)
+                {metrics.total} agendamento(s)
               </div>
             </div>
 
@@ -1898,104 +1910,19 @@ export default function Agenda() {
               </div>
             </section>
 
-            {/* LEMBRETES */}
+            {/* LEMBRETES VINCULADOS AOS COMPROMISSOS */}
             <section className="pf-card p-3">
-              <h6 className="fw-bold d-flex align-items-center gap-2 mb-3">
-                <Bell size={18} color="#0f766e" />
-                Lembretes ({dayReminders.length})
-              </h6>
-
-              <div className="d-flex gap-2 mb-2">
-                <input
-                  type="time"
-                  className="form-control form-control-sm"
-                  style={{ width: 110 }}
-                  value={reminderTime}
-                  onChange={(event) =>
-                    setReminderTime(event.target.value)
-                  }
-                />
-
-                <input
-                  className="form-control form-control-sm"
-                  placeholder="O que lembrar?"
-                  value={reminderText}
-                  onChange={(event) =>
-                    setReminderText(event.target.value)
-                  }
-                />
-              </div>
-
-              <div className="d-flex gap-2 mb-3">
-                <input
-                  className="form-control form-control-sm"
-                  placeholder="WhatsApp (opcional)"
-                  value={reminderPhone}
-                  onChange={(event) =>
-                    setReminderPhone(event.target.value)
-                  }
-                />
-
-                <button
-                  className="pf-primary"
-                  onClick={addReminder}
-                  style={{ padding: "7px 12px" }}
-                >
-                  Criar
-                </button>
-              </div>
-
-              {dayReminders.length === 0 ? (
-                <p className="small text-muted mb-0">
-                  Sem lembretes nesta data.
-                </p>
-              ) : (
-                dayReminders.map((item) => (
-                  <div className="pf-reminder" key={item.id}>
-                    <div className="d-flex justify-content-between gap-2">
-                      <div
-                        className="small"
-                        style={{
-                          textDecoration: item.concluido
-                            ? "line-through"
-                            : "none",
-                        }}
-                      >
-                        <strong>{item.time}</strong> · {item.msg}
-                      </div>
-
-                      <div className="d-flex gap-1">
-                        <button
-                          className="btn btn-sm btn-light"
-                          title="Concluir"
-                          onClick={() => completeReminder(item.id)}
-                        >
-                          <Check size={15} />
-                        </button>
-
-                        <button
-                          className="btn btn-sm btn-light text-danger"
-                          title="Excluir"
-                          onClick={() => deleteReminder(item.id)}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    </div>
-
-                    {item.zap && (
-                      <a
-                        href={whatsappLink(item.zap)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="small text-success"
-                      >
-                        Abrir WhatsApp
-                      </a>
-                    )}
-                  </div>
-                ))
-              )}
+              <h6 className="fw-bold d-flex align-items-center gap-2 mb-3"><Bell size={18} color="#0f766e" /> Lembretes ({dayReminders.length})</h6>
+              <button type="button" className="pf-primary mb-3 w-100" onClick={()=>openPersonalAppointment(selectedDate,"09:00")}><Plus size={16}/> Novo lembrete</button>
+              {!dayReminders.length && <p className="small text-muted mb-0">Sem lembretes nesta data.</p>}
+              {dayReminders.map(({item,instante})=>{
+                const visual = situacaoCompromissoPF(item);
+                return <button type="button" key={item.id} className="pf-reminder w-100 text-start mb-2" style={{border:0,borderLeft:`4px solid ${visual.color}`,background:visual.background,color:"#17243b",borderRadius:8,padding:10}} onClick={()=>openPersonalAppointment(item.data,item.hora,item)}>
+                  <div className="small fw-bold">{new Date(instante).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})} · {String(item.clienteNome||"Compromisso").replace(/^Compromisso:\s*/i,"")}</div>
+                  <div className="small" style={{color:visual.color}}>{visual.label} · compromisso às {item.hora}</div>
+                </button>;
+              })}
+              {lembretesLocaisPF>0 && <p className="small text-muted mt-2 mb-0">Lembretes antigos deste navegador foram preservados, mas não são associados automaticamente à conta atual.</p>}
             </section>
 
             {/* ANIVERSÁRIOS */}
