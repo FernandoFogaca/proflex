@@ -10,6 +10,7 @@ import React, {
 
 import { jsPDF } from "jspdf";
 import { guardarFotoPerfilPF, salvarExame } from "../services/exames.js";
+import { mutarAgendaPF } from "../services/agendaMutacoes.js";
 
 // Firebase
 import {
@@ -21,8 +22,6 @@ import {
   query,
   where,
   setDoc,
-  updateDoc,
-  deleteDoc,
   onSnapshot,
   runTransaction,
 } from "firebase/firestore";
@@ -490,70 +489,24 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
     }
   }
 
+  // PF_AGENDA_ATOMICA: todas as mutações passam pela transação do servidor.
   async function addAppointment(appt) {
-    const registro = {
-      id: novoId("apt"),
-      createdAt: new Date().toISOString(),
-      status: "confirmado",
-      ...appt,
-    };
-
     const usuario = usuarioDaConta();
-
-    if (!usuario) {
-      throw new Error("Usuário não autenticado.");
-    }
-
-    const agendamentoRef = doc(
-      db,
-      "usuarios",
-      usuario.uid,
-      "agendamentos",
-      registro.id,
-    );
-
-    await validarDisponibilidadeAgendamento(registro);
-    if (auth.currentUser?.uid !== usuario.uid) throw new Error("Sessão alterada.");
-    await setDoc(agendamentoRef, registro);
-
+    const registro = await mutarAgendaPF(usuario, { acao: "criar", id: novoId("apt"), dados: appt });
+    usuarioDaConta();
     return registro;
   }
 
   async function updateAppointment(id, alteracoes) {
     const usuario = usuarioDaConta();
-
-    if (!usuario) {
-      throw new Error("Usuário não autenticado.");
-    }
-
-    const agendamentoRef = doc(db, "usuarios", usuario.uid, "agendamentos", id);
-
-    // Cancelar/concluir nao exige disponibilidade; mudar horario ou reabrir exige.
-    const camposAgenda = ["data", "hora", "horaFim", "duracaoMin", "professionalId", "tipo", "status"];
-    if (camposAgenda.some(campo => Object.prototype.hasOwnProperty.call(alteracoes, campo))) {
-      const anterior = await getDocFromServer(agendamentoRef);
-      if (!anterior.exists()) throw new Error("Agendamento não encontrado.");
-      const atual = anterior.data();
-      const novo = {...atual, ...alteracoes};
-      const mudouHorario = camposAgenda.filter(campo => campo !== "status").some(campo => novo[campo] !== atual[campo]);
-      if (ativoPF(novo) && (mudouHorario || !ativoPF(atual))) {
-        await validarDisponibilidadeAgendamento(novo, id);
-      }
-    }
-    if (auth.currentUser?.uid !== usuario.uid) throw new Error("Sessão alterada.");
-    await updateDoc(agendamentoRef, alteracoes);
+    await mutarAgendaPF(usuario, { acao: "atualizar", id, dados: alteracoes });
+    usuarioDaConta();
   }
 
   async function deleteAppointment(id) {
     const usuario = usuarioDaConta();
-
-    if (!usuario) {
-      throw new Error("Usuário não autenticado.");
-    }
-
-    const agendamentoRef = doc(db, "usuarios", usuario.uid, "agendamentos", id);
-
-    await deleteDoc(agendamentoRef);
+    await mutarAgendaPF(usuario, { acao: "excluir", id });
+    usuarioDaConta();
   }
   async function salvarConsultasNoFirebase(idCliente, atualizarConsultas) {
     const usuario = usuarioDaConta();

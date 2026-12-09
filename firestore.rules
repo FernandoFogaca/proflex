@@ -7,10 +7,12 @@ service cloud.firestore {
     match /usuarios/{userId} {
 
 
+      // PF_AGENDA_ATOMICA: proposta local. Publicar apenas após testar e implantar a API.
       match /agendamentos/{agendamentoId} {
-     allow read, write: if request.auth != null
-     && request.auth.uid == userId;
-}
+        allow read: if request.auth != null && request.auth.uid == userId
+          && request.auth.token.email_verified == true;
+        allow create, update, delete: if false;
+      }
 
       // Somente o dono pode consultar seu perfil
       allow read: if request.auth != null
