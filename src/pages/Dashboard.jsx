@@ -1,3 +1,4 @@
+import { pacienteArquivadoPF } from "../services/arquivoClinicoEstado.js";
 import { getDocFromServer as pfCampaignGetServer, runTransaction as pfCampaignTransaction, serverTimestamp as pfCampaignTimestamp } from "firebase/firestore";
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -33,6 +34,8 @@ import {
   UsersRound,
   UserRound,
   UserRoundCheck,
+  ClipboardList,
+  UserRoundPlus,
   X,
   ChartNoAxesCombined,
 } from "lucide-react";
@@ -153,6 +156,7 @@ function getSituation(client) {
 }
 
 function isBlocked(client) {
+  if (pacienteArquivadoPF(client)) return true;
   const blocked = [
     "falecido",
     "falecida",
@@ -431,14 +435,17 @@ export default function Dashboard() {
       if (!user || !user.emailVerified) return;
 
       try {
-        const snapshot = await getDoc(doc(db, "usuarios", user.uid));
+        const [snapshot, permissao] = await Promise.all([
+          pfCampaignGetServer(doc(db, "usuarios", user.uid)),
+          pfCampaignGetServer(doc(db, "permissoes", user.uid)),
+        ]);
         const data = snapshot.data();
 
         if (active && auth.currentUser?.uid === user.uid) {
           setIsOwner(
             snapshot.exists() &&
               data.uid === user.uid &&
-              data.email === user.email,
+              data.email === user.email && permissao.data()?.role === "owner",
           );
         }
       } catch (error) {
@@ -452,6 +459,7 @@ export default function Dashboard() {
     };
   }, []);
   const { clients = [], appointments = [] } = useApp();
+  const pacientesAtivosPF = clients.filter(p => !pacienteArquivadoPF(p));
 
   const [chartView, setChartView] = useState("days");
   const [painelSimplesPF, setPainelSimplesPF] = useState("hoje");
@@ -490,7 +498,7 @@ export default function Dashboard() {
       (item) =>
         typeof item.data === "string" &&
         item.data > today &&
-        normalize(item.status) !== "cancelado",
+        !["cancelado", "cancelada", "concluido", "realizado"].includes(normalize(item.status)),
     )
     .sort(
       (a, b) =>
@@ -511,6 +519,7 @@ export default function Dashboard() {
 
   const getPatientName = (appointment) => {
     const direct =
+      appointment.clienteNome ||
       appointment.nomePaciente ||
       appointment.pacienteNome ||
       appointment.nome ||
@@ -662,6 +671,18 @@ export default function Dashboard() {
 
           /* PF_DASH_SIMPLES_V3 */
           .pf-simple-header {display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px;}
+          .pf-dashboard .pf-atalhos-refinados{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 20px;}
+          .pf-dashboard .pf-atalho-refinado{display:flex;align-items:center;text-align:left;gap:12px;padding:18px 14px;min-height:96px;border:1px solid var(--pf-border);border-radius:16px;background:var(--pf-surface,#fff);color:var(--pf-text);transition:transform .15s,border-color .15s;}
+          .pf-dashboard .pf-atalho-refinado:hover{transform:translateY(-2px);border-color:#0F766E;}
+          .pf-dashboard .pf-atalho-refinado:focus-visible{outline:2px solid #0F766E;outline-offset:2px;}
+          .pf-dashboard .pf-atalho-refinado strong{display:block;font-size:15px;line-height:1.35;}
+          .pf-dashboard .pf-atalho-refinado small{display:block;color:var(--pf-muted);font-size:12px;margin-top:3px;}
+          .pf-dashboard .pf-atalho-icon{display:grid;place-items:center;flex-shrink:0;width:42px;height:42px;border-radius:12px;background:#ECFDF5;color:#0F766E;}
+          :root[data-proflex-theme="dark"] .pf-dashboard .pf-atalho-refinado{background:#22394a;color:#edf5fa;border-color:#355166;}
+          :root[data-proflex-theme="dark"] .pf-dashboard .pf-atalho-refinado small{color:#b3c6d4;}
+          :root[data-proflex-theme="dark"] .pf-dashboard .pf-atalho-icon{background:#164D55;color:#99F6E4;}
+          @media(max-width:900px){.pf-dashboard .pf-atalhos-refinados{grid-template-columns:repeat(2,minmax(0,1fr));}}
+          @media(max-width:420px){.pf-dashboard .pf-atalho-refinado{padding:12px 10px;gap:8px;min-height:92px;}.pf-dashboard .pf-atalho-icon{width:32px;height:32px;}.pf-dashboard .pf-atalho-refinado strong{font-size:13px;}.pf-dashboard .pf-atalho-refinado small{font-size:11px;}}
           .pf-simple-header h1 {font-size:clamp(23px,3vw,30px);font-weight:750;margin:0 0 4px;color:var(--pf-text);}
           .pf-simple-header p {color:var(--pf-muted);margin:0;text-transform:capitalize;}
           .pf-simple-nav,.pf-simple-quick {display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;}
@@ -1236,9 +1257,13 @@ export default function Dashboard() {
         {[{id:"hoje",label:"Hoje",Icon:CalendarDays},{id:"estatisticas",label:"Estatísticas",Icon:ChartNoAxesCombined},{id:"promocoes",label:"Promoções",Icon:Megaphone}].map(({id,label,Icon})=><button type="button" key={id} className={`pf-tab ${painelSimplesPF===id?"active":""}`} aria-pressed={painelSimplesPF===id} onClick={()=>setPainelSimplesPF(id)}><Icon size={17}/>{label}</button>)}
       </nav>
       <div hidden={painelSimplesPF!=="hoje"}>
-        <div className="pf-simple-quick mb-3">
-          <button type="button" className="pf-button pf-button-primary" onClick={()=>navigate("/agenda")}><CalendarPlus size={18}/> Abrir agenda</button>
-          <button type="button" className="pf-button pf-button-light" onClick={()=>navigate("/clientes")}><UsersRound size={18}/> Pacientes ({clients.length})</button>
+        <div className="pf-atalhos-refinados" aria-label="Ações rápidas">
+          {[
+            {titulo:"Novo agendamento",detalhe:"Reservar um horário",Icon:CalendarPlus,rota:"/agendar?tipo=rapido"},
+            {titulo:"Novo paciente",detalhe:"Cadastrar paciente",Icon:UserRoundPlus,rota:"/clientes?novo=1"},
+            {titulo:"Pacientes e prontuários",detalhe:`${pacientesAtivosPF.length} paciente(s) ativo(s)`,Icon:ClipboardList,rota:"/clientes"},
+            {titulo:"Novo compromisso",detalhe:"Criar tarefa ou lembrete",Icon:CalendarClock,rota:"/compromissos?novo=1"},
+          ].map(({titulo,detalhe,Icon,rota})=><button type="button" key={rota} className="pf-atalho-refinado" onClick={()=>navigate(rota)}><span className="pf-atalho-icon"><Icon size={22}/></span><span><strong>{titulo}</strong><small>{detalhe}</small></span></button>)}
         </div>
         <section className="pf-card mb-3">
           <div className="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-3"><h2 className="pf-simple-title">Agenda de hoje</h2><span className="pf-section-subtitle">{todayConsultations.length} consulta(s) · {personalToday.length} compromisso(s)</span></div>

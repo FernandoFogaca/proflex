@@ -33,12 +33,26 @@ describe('ProFlex | navigation header (simulated authentication)', () => {
   it('shows clinical navigation and an enabled pause button for an authenticated account', async () => {
     localStorage.setItem('pf_logged', '1'); show(); await act(async () => emit(user));
     const nav = within(screen.getByRole('navigation', { name: 'Principal' }));
-    for (const [label, href] of [['Dashboard','/dashboard'],['Agenda','/agenda'],['Pacientes','/clientes'],['Prontuários','/prontuario'],['Compromissos','/compromissos']]) {
+    for (const [label, href] of [['Início','/dashboard'],['Agenda','/agenda'],['Pacientes','/clientes'],['Compromissos','/compromissos']]) {
       expect(nav.getByRole('link', { name: label })).toHaveAttribute('href', href);
     }
     expect(nav.queryByRole('link', { name: 'Entrar' })).not.toBeInTheDocument();
     expect(nav.getByRole('button', { name: 'Pausar' })).toBeEnabled();
     expect(nav.getByRole('button', { name: 'Sair' })).toBeEnabled();
+  });
+  it('consolidates patients and records without a duplicate navigation link', async () => {
+    localStorage.setItem('pf_logged','1'); show(); await act(async () => emit(user));
+    const nav = within(screen.getByRole('navigation', {name:'Principal'}));
+    expect(nav.getByRole('link',{name:'Pacientes'})).toHaveAttribute('href','/clientes');
+    expect(nav.queryByRole('link',{name:'Prontuários'})).not.toBeInTheDocument();
+    fireEvent.click(nav.getByRole('button',{name:'Perfil de Profissional de teste'}));
+    expect(nav.getByRole('link',{name:'Minha administração'})).toHaveAttribute('href','/admin-premium');
+  });
+  it('does not expose private navigation for an unverified session', async () => {
+    localStorage.setItem('pf_logged','1'); show(); await act(async () => emit({...user,emailVerified:false}));
+    const nav = within(screen.getByRole('navigation',{name:'Principal'}));
+    expect(nav.queryByRole('link',{name:'Pacientes'})).not.toBeInTheDocument();
+    expect(nav.getByRole('link',{name:'Entrar'})).toBeInTheDocument();
   });
   it('opens and closes the mobile navigation', async () => {
     show(); await act(async () => emit(null));

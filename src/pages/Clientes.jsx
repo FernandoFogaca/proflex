@@ -2,7 +2,7 @@ import { pacienteArquivadoPF } from "../services/arquivoClinicoEstado.js";
 import FotoPerfilProtegida from "../components/FotoPerfilProtegida.jsx";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useApp } from "../context/AppContext.jsx";
 import "./Clientes.css";
 
@@ -251,6 +251,7 @@ export default function Clientes() {
   salvarFotoPerfil,
 } = useApp();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
 
   const [search, setSearch] = useState("");
   const [filtroArquivoPF,setFiltroArquivoPF] = useState("ativos");
@@ -471,6 +472,14 @@ export default function Clientes() {
     }, 50);
   }
 
+  useEffect(() => {
+    if (params.get("novo") !== "1") return;
+    openRegistration("rapido");
+    const seguintes = new URLSearchParams(params);
+    seguintes.delete("novo");
+    setParams(seguintes, {replace:true});
+  }, [params, setParams]);
+
   function cancelRegistration() {
     if (saving) return;
 
@@ -629,7 +638,7 @@ export default function Clientes() {
       <section className="pf-panel">
         <div className="pf-panel-heading">
           <div>
-            <h2>Seus pacientes</h2>
+            <h2>Pacientes e prontuários</h2>
             <p>Selecione um paciente para abrir seu prontuário.</p>
           </div>
          <span className="pf-count">

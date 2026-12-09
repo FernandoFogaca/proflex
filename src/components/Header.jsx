@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import {
   Activity,
   CircleUserRound,
@@ -13,10 +13,9 @@ import { logged, logout } from "../authentication/session.jsx";
 import { usePausaPF } from "../authentication/PausaGate.jsx";
 
 const navigationLinks = [
-  { label: "Dashboard", path: "/dashboard" },
+  { label: "Início", path: "/dashboard" },
   { label: "Agenda", path: "/agenda" },
   { label: "Pacientes", path: "/clientes" },
-  { label: "Prontuários", path: "/prontuario" },
   { label: "Compromissos", path: "/compromissos" },
 ];
 
@@ -70,7 +69,7 @@ export default function Header() {
     };
   }, []);
 
-  const isOn = logged() && Boolean(currentUser);
+  const isOn = logged() && Boolean(currentUser?.emailVerified);
 
   const profileName =
     currentUser?.displayName?.trim() ||
@@ -114,7 +113,7 @@ export default function Header() {
 
       {profileOpen && (
         <div
-          className="position-absolute start-0 mt-2 bg-white text-dark rounded shadow p-3"
+          className="position-absolute end-0 mt-2 bg-white text-dark rounded shadow p-3"
           style={{
             minWidth: 220,
             maxWidth: "calc(100vw - 32px)",
@@ -125,8 +124,8 @@ export default function Header() {
 
           <p className="mb-2 small text-muted">Perfil atualmente conectado</p>
 
-          <div className="border-top pt-2 small text-muted">
-            Troca rápida de funcionários em desenvolvimento
+          <div className="border-top pt-2">
+            <Link to="/admin-premium" className="btn btn-outline-secondary w-100 text-start" onClick={closeMenu}>Minha administração</Link>
           </div>
         </div>
       )}
@@ -161,17 +160,26 @@ export default function Header() {
         }
       >
         {tema === "dark" ? <Sun size={18} /> : <Moon size={18} />}
-        {tema === "dark" ? "Light" : "Dark"}
+        {tema === "dark" ? "Claro" : "Escuro"}
       </button>
     </>
   );
 
   return (
     <header
-      className="proflex-gradient text-white py-3 mb-0 sticky-top"
+      className="proflex-gradient text-white py-3 mb-0 sticky-top pf-header-refinado"
       style={{ zIndex: 1030 }}
     >
-      <div className="container">
+      <style>{`
+        .pf-header-refinado .pf-nav-item{padding:9px 10px;border-radius:9px;white-space:nowrap;transition:background .15s ease;}
+        .pf-header-refinado .pf-nav-item:hover,.pf-header-refinado .pf-nav-current{background:rgba(255,255,255,.15);}
+        .pf-header-refinado .pf-nav-item:focus-visible{outline:2px solid #A7F3D0;outline-offset:2px;}
+        .pf-header-refinado button[aria-label^="Perfil de"] span{max-width:115px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+        .pf-header-refinado .proflex-brand{flex-shrink:0;}
+        .pf-header-refinado .proflex-brand-text small{letter-spacing:.04em;}
+        @media(min-width:992px) and (max-width:1199px){.pf-header-refinado nav[aria-label="Principal"]{gap:4px!important;}.pf-header-refinado .pf-nav-item{padding:8px 5px;font-size:13px;}.pf-header-refinado button[aria-label^="Perfil de"] span{display:none;}}
+      `}</style>
+      <div className="container-fluid px-3 px-xl-4">
         <div className="d-flex justify-content-between align-items-center gap-3">
           <div className="proflex-brand">
             <div className="proflex-brand-icon">
@@ -182,7 +190,7 @@ export default function Header() {
               <span className="proflex-brand-name">
                 Pro<span>Flex</span>
               </span>
-              <small>MANAGEMENT • SCHEDULING • CARE</small>
+              <small>GESTÃO • AGENDA • CUIDADO</small>
             </div>
           </div>
 
@@ -194,14 +202,14 @@ export default function Header() {
             {isOn ? (
               <>
                 {navigationLinks.map((item) => (
-                  <Link
+                  <NavLink
                     key={item.path}
                     to={item.path}
-                    className="text-white text-decoration-none"
+                    className={({isActive}) => `pf-nav-item text-white text-decoration-none${isActive ? " pf-nav-current" : ""}`}
                     onClick={closeMenu}
                   >
                     {item.label}
-                  </Link>
+                  </NavLink>
                 ))}
 
                 <div className="d-flex align-items-center gap-2">
@@ -256,14 +264,14 @@ export default function Header() {
             {isOn ? (
               <>
                 {navigationLinks.map((item) => (
-                  <Link
+                  <NavLink
                     key={item.path}
                     to={item.path}
-                    className="text-white text-decoration-none"
+                    className={({isActive}) => `pf-nav-item text-white text-decoration-none${isActive ? " pf-nav-current" : ""}`}
                     onClick={closeMenu}
                   >
                     {item.label}
-                  </Link>
+                  </NavLink>
                 ))}
 
                 <div className="d-flex flex-wrap align-items-center gap-2">
