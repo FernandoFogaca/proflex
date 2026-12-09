@@ -1,3 +1,4 @@
+import { pacienteArquivadoPF, consultaArquivadaPF } from "../services/arquivoClinicoEstado.js";
 // Contexto principal do ProFlex
 import React, {
   createContext,
@@ -11,10 +12,6 @@ import { jsPDF } from "jspdf";
 import { guardarFotoPerfilPF, salvarExame } from "../services/exames.js";
 
 // Firebase
-import {
-  EmailAuthProvider,
-  reauthenticateWithCredential,
-} from "firebase/auth";
 import {
   collection,
   doc,
@@ -41,39 +38,6 @@ const AppContext = createContext(null);
 
 function novoId(prefixo = "id") {
   return `${prefixo}_${Math.random().toString(36).slice(2, 8)}_${Date.now().toString(36)}`;
-}
-
-async function confirmarSenhaParaExclusao() {
-  const usuario = auth.currentUser;
-
-  if (!usuario || !usuario.email) {
-    throw new Error("Usuário não autenticado.");
-  }
-
-  const senha = window.prompt(
-    "Digite sua senha de login para confirmar a exclusão:",
-  );
-
-  if (senha === null) {
-    return false;
-  }
-
-  if (!senha) {
-    alert("Informe sua senha.");
-    return false;
-  }
-
-  try {
-    const credencial = EmailAuthProvider.credential(usuario.email, senha);
-
-    await reauthenticateWithCredential(usuario, credencial);
-
-    return true;
-  } catch (erro) {
-    console.error("Erro na confirmação de identidade:", erro);
-    alert("Não foi possível confirmar sua senha. Exclusão cancelada.");
-    return false;
-  }
 }
 
 export const COMORBIDADES = [
@@ -482,7 +446,14 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
       idCliente,
     );
 
-    await updateDoc(pacienteRef, alteracoes);
+    if (Object.keys(alteracoes || {}).some(k => ['arquivoClinicoPF','consultasArquivadasPF','fotoPerfilId'].includes(k.split('.')[0]))) throw new Error("Alteração administrativa não permitida.");
+    await runTransaction(db, async tx => {
+      const atual = await tx.get(pacienteRef);
+      usuarioDaConta();
+      if (!atual.exists()) throw new Error("Paciente não encontrado.");
+      if (pacienteArquivadoPF(atual.data())) throw new Error("Reative o paciente antes de alterar o cadastro.");
+      tx.update(pacienteRef, alteracoes);
+    });
   }
 
   function getClient(idCliente) {
@@ -496,6 +467,11 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
     if (!ativoPF(novo)) return;
     const usuario = usuarioDaConta();
     if (!usuario) throw new Error("Usuário não autenticado.");
+    if (novo.clienteId) {
+      const pacienteAtual = await getDocFromServer(doc(db,"usuarios",usuario.uid,"pacientes",novo.clienteId));
+      usuarioDaConta();
+      if (!pacienteAtual.exists() || pacienteArquivadoPF(pacienteAtual.data())) throw new Error("Paciente indisponível ou arquivado. Reative o cadastro para agendar.");
+    }
     const intervalo = intervaloPF(novo);
     if (!intervalo) throw new Error("Informe uma data e um horário válidos.");
     const anterior = new Date(intervalo.inicio);
@@ -603,6 +579,7 @@ historicoAvaliacaoInicial: dados.historicoAvaliacaoInicial || [],
       }
 
      const dadosPaciente = snapshot.data();
+     if (pacienteArquivadoPF(dadosPaciente)) throw new Error("Reative o paciente antes de alterar consultas.");
 const consultasAtuais = dadosPaciente.consultas || [];
 
 const resultado = atualizarConsultas(
@@ -684,7 +661,8 @@ await salvarConsultasNoFirebase(
   }
 
   async function updateConsulta(idCliente, idConsulta, alteracoes) {
-    await salvarConsultasNoFirebase(idCliente, (consultasAtuais) => {
+    await salvarConsultasNoFirebase(idCliente, (consultasAtuais, dadosPaciente) => {
+      if (consultaArquivadaPF(dadosPaciente,idConsulta)) throw new Error("Restaure a consulta antes de alterar.");
       const consultaExiste = consultasAtuais.some(
         (consulta) => consulta.id === idConsulta,
       );
@@ -699,98 +677,9 @@ await salvarConsultasNoFirebase(
     });
   }
 
-  async function deleteConsultas(idCliente, idsConsultas) {
-    usuarioDaConta();
-    if (!idsConsultas?.length) return;
-
-    if (
-      !window.confirm(
-        "Tem certeza que deseja excluir as consultas selecionadas?",
-      )
-    ) {
-      return;
-    }
-
-    const autorizado = await confirmarSenhaParaExclusao();
-    usuarioDaConta();
-
-    if (!autorizado) {
-      return;
-    }
-
-    const cliente = clients.find((c) => c.id === idCliente);
-
-    if (!cliente) {
-      throw new Error("Paciente não encontrado.");
-    }
-
-   await salvarConsultasNoFirebase(idCliente, (consultasAtuais) => {
-  const consultaInicialSelecionada = consultasAtuais.some(
-    (consulta) =>
-      idsConsultas.includes(consulta.id) &&
-      Number(consulta.numero) === 1
-  );
-
-  if (consultaInicialSelecionada) {
-    throw new Error(
-      "A Consulta 01 não pode ser excluída."
-    );
-  }
-
-  return consultasAtuais.filter(
-    (consulta) => !idsConsultas.includes(consulta.id)
-  );
-});
-  }
-
-  async function deleteClient(idCliente) {
-    usuarioDaConta();
-    if (!window.confirm("Tem certeza que deseja excluir este paciente?")) {
-      return;
-    }
-
-    if (!window.confirm("Essa ação é irreversível. Confirmar exclusão?")) {
-      return;
-    }
-
-    const autorizado = await confirmarSenhaParaExclusao();
-    usuarioDaConta();
-
-    if (!autorizado) {
-      return;
-    }
-
-    const cliente = clients.find((c) => c.id === idCliente);
-
-    const usuario = usuarioDaConta();
-
-    if (!usuario) {
-      throw new Error("Usuário não autenticado.");
-    }
-
-    const pacienteRef = doc(
-      db,
-      "usuarios",
-      usuario.uid,
-      "pacientes",
-      idCliente,
-    );
-
-    await deleteDoc(pacienteRef);
-
-    if (cliente?.email) {
-      const subject = encodeURIComponent("Confirmação de exclusão de cadastro");
-
-      const body = encodeURIComponent(
-        `Olá ${cliente.nome},\n\nSeu cadastro/consultas foram excluídos conforme solicitação.\n\nAtt,\nEquipe`,
-      );
-
-      window.open(
-        `mailto:${cliente.email}?subject=${subject}&body=${body}`,
-        "_blank",
-      );
-    }
-  }
+  // Legacy entry points cannot delete clinical records. Use the archive workflow.
+  async function deleteConsultas() { throw new Error("Use Arquivar consultas no prontuário ou histórico."); }
+  async function deleteClient() { throw new Error("Use Arquivar paciente no prontuário."); }
 
   // ------------------------ RELATÓRIO PDF
 

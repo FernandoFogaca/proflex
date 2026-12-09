@@ -1,3 +1,4 @@
+import { pacienteArquivadoPF } from "../services/arquivoClinicoEstado.js";
 import FotoPerfilProtegida from "../components/FotoPerfilProtegida.jsx";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -252,6 +253,7 @@ export default function Clientes() {
   const navigate = useNavigate();
 
   const [search, setSearch] = useState("");
+  const [filtroArquivoPF,setFiltroArquivoPF] = useState("ativos");
   const [form, setForm] = useState({ ...INITIAL_FORM });
   const [registrationMode, setRegistrationMode] = useState("rapido");
   const [showForm, setShowForm] = useState(false);
@@ -288,9 +290,10 @@ export default function Clientes() {
     const query = normalizeSearch(search);
     const numbers = onlyNumbers(search);
 
-    if (!query) return patientList;
+    const lista = patientList.filter(p => filtroArquivoPF === "todos" || pacienteArquivadoPF(p) === (filtroArquivoPF === "arquivados"));
+    if (!query) return lista;
 
-    return patientList.filter((patient) => {
+    return lista.filter((patient) => {
       const fields = [
         patient.nome,
         patient.email,
@@ -311,7 +314,7 @@ export default function Clientes() {
 
       return text.includes(query) || numericMatch;
     });
-  }, [search, clients]);
+  }, [search, clients, filtroArquivoPF]);
 
   function updateForm(event) {
     const { name, value } = event.target;
@@ -620,6 +623,9 @@ export default function Clientes() {
         </button>
       </div>
 
+      <div className="d-flex gap-2 flex-wrap mb-3" aria-label="Situação dos pacientes">
+        {[['ativos','Ativos'],['arquivados','Arquivados'],['todos','Todos']].map(([v,l])=><button key={v} type="button" aria-pressed={filtroArquivoPF===v} className={filtroArquivoPF===v?'pf-button pf-button-primary':'pf-button pf-button-secondary'} onClick={()=>setFiltroArquivoPF(v)}>{l}</button>)}
+      </div>
       <section className="pf-panel">
         <div className="pf-panel-heading">
           <div>
@@ -666,7 +672,7 @@ export default function Clientes() {
 
                 <div className="pf-patient-info">
                   <div className="pf-patient-name">
-                    {patient.nome || "Paciente sem nome"}
+                    {patient.nome || "Paciente sem nome"}{pacienteArquivadoPF(patient) && <small className="ms-2 text-muted">· Arquivado</small>}
                   </div>
 
                   <div className="pf-patient-details">
@@ -710,13 +716,13 @@ export default function Clientes() {
               <h3>
                 {search.trim()
                   ? "Nenhum paciente encontrado"
-                  : "Nenhum paciente cadastrado"}
+                  : filtroArquivoPF === "arquivados" ? "Nenhum paciente arquivado" : "Nenhum paciente nesta lista"}
               </h3>
 
               <p>
                 {search.trim()
                   ? "Tente pesquisar por outro nome ou informação."
-                  : "Clique em Novo paciente para realizar o primeiro cadastro."}
+                  : filtroArquivoPF === "arquivados" ? "Os pacientes arquivados poderão ser restaurados no prontuário." : "Clique em Novo paciente para realizar um cadastro."}
               </p>
             </div>
           )}

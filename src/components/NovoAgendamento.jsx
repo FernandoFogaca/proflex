@@ -1,3 +1,5 @@
+import AcaoArquivoClinicoPF from "./AcaoArquivoClinicoPF.jsx";
+import { pacienteArquivadoPF, consultaArquivadaPF, consultaInicialPF } from "../services/arquivoClinicoEstado.js";
 import { lerContaPF, gravarContaPF } from "../authentication/escopoConta.js";
 import { auth as authContaPF } from "../services/firebase.js";
 import { conflitoAgendamentoPF, mensagemConflitoPF } from "../services/compromissosHorario.js";
@@ -858,8 +860,6 @@ export default function NovoAgendamento() {
     contaUid,
     addConsulta,
     updateConsulta,
-    deleteConsultas,
-    deleteClient,
     gerarRelatorioPDF,
     COMORBIDADES,
   } = useApp();
@@ -1305,7 +1305,6 @@ export default function NovoAgendamento() {
 
   const [sel, setSel] = useState([]);
 
-  const [excluindoConsultas, setExcluindoConsultas] = useState(false);
 
   const toggleComorb = (valor) => {
     setComorb((prev) =>
@@ -1409,25 +1408,6 @@ export default function NovoAgendamento() {
     }
 
     gerarRelatorioPDF(clienteExistente, selecionadas);
-  };
-
-  const excluirSelecionadas = async () => {
-    if (!clienteExistente || excluindoConsultas || sel.length === 0) return;
-
-    setExcluindoConsultas(true);
-
-    try {
-      const excluiu = await deleteConsultas(clienteExistente.id, sel);
-
-      if (excluiu === false) return;
-
-      setSel([]);
-    } catch (erro) {
-      console.error("Erro ao excluir consultas:", erro);
-      alert("Não foi possível excluir as consultas. Tente novamente.");
-    } finally {
-      setExcluindoConsultas(false);
-    }
   };
 
   const idade = calcIdade(nascimento);
@@ -2008,13 +1988,6 @@ if (tipo === "completo" && nascimentoISO === null) {
   // =====================================================
   // EXCLUSÃO DE PACIENTE
   // =====================================================
-
-  const apagarPaciente = () => {
-    if (!clienteExistente) return;
-
-    deleteClient(clienteExistente.id);
-    navigate("/clientes");
-  };
 
   // =====================================================
   // ESTADOS DOS DOCUMENTOS
@@ -2897,31 +2870,8 @@ if (tipo === "completo" && nascimentoISO === null) {
                             Relatório (PDF)
                           </button>
 
-                          <button
-                            type="button"
-                            className="btn btn-outline-danger"
-                            onClick={excluirSelecionadas}
-                          >
-                            Excluir selecionadas
-                          </button>
-                          {excluindoConsultas && (
-                            <div
-                              className="alert alert-info d-flex align-items-center gap-2 mt-3"
-                              role="status"
-                              aria-live="polite"
-                            >
-                              <span
-                                className="spinner-border spinner-border-sm"
-                                aria-hidden="true"
-                              />
-
-                              <span>
-                                <strong>Excluindo consultas...</strong>
-                                <br />
-                                Aguarde enquanto os registros são removidos.
-                              </span>
-                            </div>
-                          )}
+                          <AcaoArquivoClinicoPF pacienteId={clienteExistente.id} alvo="consultas" ids={sel} disabled={!sel.length || pacienteArquivadoPF(clienteExistente) || sel.some(id=>consultas.some(c=>c.id===id&&(consultaInicialPF(c)||consultaArquivadaPF(clienteExistente,id))))} label="Arquivar selecionadas" onConcluido={()=>setSel([])}/>
+                          <small className="text-muted">Para restaurar uma consulta, abra seu histórico no prontuário.</small>
 
                           <button
                             type="button"
@@ -2947,7 +2897,7 @@ if (tipo === "completo" && nascimentoISO === null) {
                             />
                             <details className="flex-grow-1" style={{ minWidth: 0 }}>
                               <summary className="py-1" style={{ cursor: "pointer" }}>
-                                <strong>Consulta {consulta.numero || ""}</strong>{" "}
+                                <strong>Consulta {consulta.numero || ""}{consultaArquivadaPF(clienteExistente,consulta.id) && " — Arquivada"}</strong>{" "}
                                 <small className="text-muted ms-2">
                                   {String(consulta.dataISO || "").replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1")} {consulta.hora || ""}
                                 </small>
@@ -2996,7 +2946,7 @@ if (tipo === "completo" && nascimentoISO === null) {
                                   </div>
                                 ))}
                                 {![avaliacaoHistoricoPF.queixa, avaliacaoHistoricoPF.avaliacao, avaliacaoHistoricoPF.procedimentos, avaliacaoHistoricoPF.evolucao, avaliacaoHistoricoPF.conduta].some(v=>String(v || "").trim()) && <p className="text-muted small">Avaliação concluída. Sem anotações clínicas disponíveis neste registro.</p>}
-                                <small className="text-muted">Registro da avaliação inicial. Não está incluído na exclusão em lote das consultas posteriores.</small>
+                                <small className="text-muted">Registro da avaliação inicial. Não pode ser arquivado junto às consultas posteriores.</small>
                               </div>
                             </details>
                           </div>

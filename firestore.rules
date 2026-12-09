@@ -36,8 +36,23 @@ service cloud.firestore {
 
       // Caixinha dos pacientes deste usuário
       match /pacientes/{pacienteId} {
-        allow read, write: if request.auth != null
-          && request.auth.uid == userId;
+        function donoVerificado() {
+          return request.auth != null && request.auth.uid == userId
+            && request.auth.token.email_verified == true;
+        }
+        allow read: if donoVerificado();
+        allow create: if donoVerificado()
+          && !request.resource.data.keys().hasAny(['arquivoClinicoPF', 'consultasArquivadasPF', 'fotoPerfilId']);
+        // Archive metadata and profile photo reference are written only by authenticated server handlers.
+        // This size check prevents simple truncation, not arbitrary substitution of array entries.
+        allow update: if donoVerificado()
+          && resource.data.get('arquivoClinicoPF', {}).get('arquivado', false) == false
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['arquivoClinicoPF', 'consultasArquivadasPF', 'fotoPerfilId'])
+          && request.resource.data.get('consultas', []) is list
+          && resource.data.get('consultas', []) is list
+          && request.resource.data.get('consultas', []).size() >= resource.data.get('consultas', []).size();
+        allow delete: if false;
+        // Audit history and clinical attachment subcollections remain server-only.
       }
     }
 

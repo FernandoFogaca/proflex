@@ -1,3 +1,4 @@
+import { pacienteArquivadoPF } from "../services/arquivoClinicoEstado.js";
 import CarregamentoPF from "../components/CarregamentoPF.jsx";
 // PF_CARREGAMENTO_CLINICO_V1
 
@@ -55,6 +56,8 @@ export default function Consulta() {
       </div>
     );
   }
+
+  if (pacienteArquivadoPF(paciente)) return <div className="container py-4"><div className="alert alert-warning">Este paciente está arquivado. Reative seu cadastro para registrar nova consulta.</div><button type="button" className="btn btn-outline-secondary" onClick={voltar}>Voltar ao prontuário</button></div>;
 
   if (!paciente.avaliacaoInicialConcluida) {
     return (

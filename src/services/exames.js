@@ -285,3 +285,9 @@ export async function abrirFotoPerfilPF(pacienteId,fotoId){
   if(typeof dados.url!=='string'||!dados.url.startsWith('https://api.cloudinary.com/'))throw new Error('Endereço de fotografia inválido.');
   return dados.url;
 }
+
+// Changes archive state only; no destructive fallback.
+export async function alterarArquivoClinicoPF(dados, usuarioOriginal = usuarioAutenticado()) {
+  confirmarSessaoPF(usuarioOriginal);
+  return chamarApi('/api/exames/arquivo', {acao:'arquivo-clinico',pacienteId:pacienteValido(dados.pacienteId),alvo:dados.alvo,operacao:dados.operacao,ids:dados.ids,motivo:dados.motivo}, usuarioOriginal);
+}

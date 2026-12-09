@@ -10,7 +10,7 @@ vi.mock('firebase-admin/app', () => ({ getApps: () => [{}], getApp: () => ({}), 
 vi.mock('firebase-admin/auth', () => ({ getAuth: () => ({
   async verifyIdToken(token, checkRevoked) {
     if (!checkRevoked || !['a', 'b', 'unverified'].includes(token)) throw Object.assign(new Error('Invalid test token'), { code: 'auth/invalid-id-token' });
-    return { uid: token, email_verified: token !== 'unverified', email: 'test@example.invalid' };
+    return { uid: token, email_verified: token !== 'unverified', email: 'test@example.invalid', auth_time: state.archiveAuthTime ?? Math.floor(Date.now()/1000) };
   }
 }) }));
 vi.mock('firebase-admin/firestore', () => {
@@ -70,7 +70,7 @@ async function call(handler, body, token = 'a', method = 'POST') {
 const operation = (acao, extra = {}) => ({ acao, pacienteId: patient, ...extra });
 
 beforeEach(() => {
-  state.records.clear(); state.assets.clear(); state.calls.length = 0;
+  state.records.clear(); state.assets.clear(); state.calls.length = 0; state.archiveAuthTime = undefined;
   state.records.set(patientPath, { nome: 'Paciente ficticio' });
   state.user = user('a');
   vi.stubEnv('CLOUDINARY_CLOUD_NAME', 'test-cloud');
@@ -247,5 +247,52 @@ describe('ProFlex | private profile photos (simulated integrations)',()=>{
     const u=user('a');u.getIdToken=async()=>{state.user=user('b');return 'a';};state.user=u;
     await expect(guardarFotoPerfilPF(patient,photo())).rejects.toThrow();
     expect(state.calls).toHaveLength(0);
+  });
+});
+
+
+describe('ProFlex | non-destructive clinical archive (simulated integrations)', () => {
+  const c1={id:'con_01',numero:'01',texto:'initial'},c2={id:'con_02',numero:'02',texto:'clinical history',fotos:['legacy-photo']},c3={id:'con_03',numero:'03',texto:'other history'};
+  const seed=()=>{state.records.set(patientPath,{nome:'Fictício',consultas:[c1,c2,c3],fotoPerfilId:'test-photo'});state.records.set(docPath('attachment'),{consultaId:c2.id,categoria:'foto_clinica'});};
+  const pedido=(alvo,operacao,ids=[],motivo='Correção administrativa')=>operation('arquivo-clinico',{alvo,operacao,ids,motivo});
+  const eventos=()=>[...state.records.entries()].filter(([k])=>k.startsWith(patientPath+'/historicoArquivamento/')).map(([,v])=>v);
+  it('archives and restores a patient without deleting records or attachments',async()=>{
+    seed();const original=state.records.get(patientPath).consultas;
+    expect((await call(arquivo,pedido('paciente','arquivar'))).status).toBe(200);
+    expect(state.records.get(patientPath).arquivoClinicoPF).toMatchObject({arquivado:true,alteradoPor:'a'});
+    expect(state.records.get(patientPath).consultas).toEqual(original);expect(state.records.has(docPath('attachment'))).toBe(true);
+    expect((await call(arquivo,pedido('paciente','restaurar'))).json.alterados).toBe(1);
+    expect(state.records.get(patientPath).arquivoClinicoPF.arquivado).toBe(false);expect(eventos()).toHaveLength(2);
+  });
+  it('archives selected consultations without changing their text, sequence or attachments',async()=>{
+    seed();const original=state.records.get(patientPath).consultas;
+    expect((await call(arquivo,pedido('consultas','arquivar',[c2.id,c3.id]))).json.alterados).toBe(2);
+    const p=state.records.get(patientPath);expect(p.consultas).toEqual(original);expect(p.consultasArquivadasPF[c2.id].arquivado).toBe(true);expect(p.consultasArquivadasPF[c3.id].arquivado).toBe(true);expect(state.records.has(docPath('attachment'))).toBe(true);
+    expect((await call(arquivo,pedido('consultas','restaurar',[c2.id]))).json.alterados).toBe(1);
+    expect(state.records.get(patientPath).consultasArquivadasPF[c2.id].arquivado).toBe(false);expect(state.records.get(patientPath).consultasArquivadasPF[c3.id].arquivado).toBe(true);
+  });
+  it('rejects initial assessment and missing consultation ids without partial writes',async()=>{
+    seed();for(const id of [c1.id,'missing','avaliacao-inicial'])expect((await call(arquivo,pedido('consultas','arquivar',[c2.id,id]))).status).toBe(400);
+    expect(state.records.get(patientPath).consultasArquivadasPF).toBeUndefined();expect(eventos()).toHaveLength(0);
+  });
+  it('requires a valid verified session and recent authentication',async()=>{
+    seed();const p=pedido('paciente','arquivar');expect((await call(arquivo,p,null)).status).toBe(401);expect((await call(arquivo,p,'unverified')).status).toBe(403);
+    state.archiveAuthTime=Math.floor(Date.now()/1000)-301;expect((await call(arquivo,p)).status).toBe(403);
+    state.archiveAuthTime=Math.floor(Date.now()/1000)+100;expect((await call(arquivo,p)).status).toBe(403);
+    expect(eventos()).toHaveLength(0);
+  });
+  it('rejects another account and refuses a supplied owner identifier',async()=>{
+    seed();const p=pedido('paciente','arquivar');expect((await call(arquivo,p,'b')).status).toBe(403);expect((await call(arquivo,{...p,uid:'b'})).status).toBe(400);expect(eventos()).toHaveLength(0);
+    const other=`usuarios/b/pacientes/${patient}`;state.records.set(other,{nome:'Another fake patient'});expect((await call(arquivo,p,'b')).status).toBe(200);expect(state.records.get(patientPath).arquivoClinicoPF).toBeUndefined();expect(state.records.get(other).arquivoClinicoPF.alteradoPor).toBe('b');
+  });
+  it('requires a reason and valid unique bounded selection',async()=>{
+    seed();for(const p of [pedido('paciente','arquivar',[],' '),pedido('consultas','arquivar',[c2.id,c2.id]),pedido('consultas','arquivar',['__proto__']),pedido('paciente','arquivar',[c2.id])])expect((await call(arquivo,p)).status).toBe(400);
+    expect(eventos()).toHaveLength(0);
+  });
+  it('does not duplicate history when an identical state transition is retried',async()=>{
+    seed();const p=pedido('paciente','arquivar');expect((await call(arquivo,p)).json.alterados).toBe(1);expect((await call(arquivo,p)).json.alterados).toBe(0);expect(eventos()).toHaveLength(1);
+  });
+  it('requires reactivation of an archived patient before changing consultation status',async()=>{
+    seed();await call(arquivo,pedido('paciente','arquivar'));expect((await call(arquivo,pedido('consultas','arquivar',[c2.id]))).status).toBe(409);expect(state.records.get(patientPath).consultasArquivadasPF).toBeUndefined();expect(eventos()).toHaveLength(1);
   });
 });

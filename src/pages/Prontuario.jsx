@@ -1,3 +1,5 @@
+import AcaoArquivoClinicoPF from "../components/AcaoArquivoClinicoPF.jsx";
+import { pacienteArquivadoPF, consultaArquivadaPF, consultaInicialPF } from "../services/arquivoClinicoEstado.js";
 import FotoPerfilProtegida from "../components/FotoPerfilProtegida.jsx";
 import CarregamentoPF, { FotoCarregandoPF, prepararJanelaPF } from "../components/CarregamentoPF.jsx";
 // PF_CARREGAMENTO_CLINICO_V1
@@ -1497,7 +1499,7 @@ export default function Prontuario() {
                   </span>
 
                   <span style={{ flex: 1 }}>
-                    <strong>{item.nome}</strong>
+                    <strong>{item.nome}{pacienteArquivadoPF(item) && " · Arquivado"}</strong>
                     <small>{item.telefone || "Sem telefone"}</small>
                   </span>
 
@@ -1551,6 +1553,7 @@ export default function Prontuario() {
 
               <div>
                 <h2>{paciente.nome}</h2>
+                {pacienteArquivadoPF(paciente) && <p className="small text-muted">Paciente arquivado. Histórico preservado. Reative para novos atendimentos.</p>}
                 {paciente.fotoPerfilUrl && !paciente.fotoPerfilId && <small className="text-muted d-block">Foto antiga preservada. Envie uma nova foto JPG ou PNG para usar o acesso protegido.</small>}
 
                 <p>
@@ -1578,9 +1581,11 @@ export default function Prontuario() {
             </div>
 
             <div className="pfp-actions">
+              <AcaoArquivoClinicoPF key={paciente.id} pacienteId={paciente.id} arquivado={pacienteArquivadoPF(paciente)} className="pfp-secondary" label={pacienteArquivadoPF(paciente)?"Reativar paciente":"Arquivar paciente"}/>
               <button
                 type="button"
                 className="pfp-primary"
+                disabled={pacienteArquivadoPF(paciente)}
                 onClick={() =>
                   navigate(
                     `/agendar?clienteId=${paciente.id}&tipo=completo&origem=prontuario`,
@@ -1594,6 +1599,7 @@ export default function Prontuario() {
               <button
                 type="button"
                 className="pfp-secondary"
+                disabled={pacienteArquivadoPF(paciente)}
                 onClick={() => navigate(`/consulta?clienteId=${paciente.id}`)}
               >
                 <Icon name="plus" size={19} />
@@ -1897,7 +1903,7 @@ export default function Prontuario() {
                           <div>
                             <strong>
                               Consulta{" "}
-                              {consulta.numero || consultas.length - index}
+                              {consulta.numero || consultas.length - index}{consultaArquivadaPF(paciente,consulta.id) && " — Arquivada"}
                             </strong>
 
                             <div
@@ -1954,7 +1960,7 @@ export default function Prontuario() {
                           >
                             <strong>
                               Consulta{" "}
-                              {consulta.numero || consultas.length - index}
+                              {consulta.numero || consultas.length - index}{consultaArquivadaPF(paciente,consulta.id) && " — Arquivada"}
                             </strong>
 
                             <small className="pfp-muted">
@@ -2227,7 +2233,7 @@ export default function Prontuario() {
                 className="pfp-modal-box"
                 onClick={(event) => event.stopPropagation()}
               >
-                <h3>Consulta {consultaSelecionada.numero || ""}</h3>
+                <h3>Consulta {consultaSelecionada.numero || ""}{consultaArquivadaPF(paciente,consultaSelecionada.id) && " — Arquivada"}</h3>
 
                 <p className="pfp-muted">
                   {consultaSelecionada.dataISO || "-"}{" "}
@@ -2251,6 +2257,7 @@ export default function Prontuario() {
                 ))}
 
                 <div className="pfp-modal-actions">
+                  {!consultaInicialPF(consultaSelecionada) && consultaSelecionada.id && <AcaoArquivoClinicoPF key={`${paciente.id}:${consultaSelecionada.id}`} pacienteId={paciente.id} alvo="consultas" ids={[consultaSelecionada.id]} arquivado={consultaArquivadaPF(paciente,consultaSelecionada.id)} disabled={pacienteArquivadoPF(paciente)} className="pfp-secondary" onConcluido={()=>setConsultaSelecionada(null)}/>}
                   <button
                     type="button"
                     className="pfp-secondary"

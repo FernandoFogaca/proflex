@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { validarPedidoArquivoPF, arquivoClinicoRecentePF, planearArquivoPF } from "../../src/services/arquivoClinicoEstado.js";
 
 import { v2 as cloudinary } from "cloudinary";
 import {
@@ -201,6 +203,28 @@ export default async function handler(req, res) {
       return res.status(403).json({
         erro: "Acesso não autorizado.",
       });
+    }
+
+    // PF_ARQUIVAMENTO_CLINICO_V1: preserve original records and write an audit event atomically.
+    if (acao === "arquivo-clinico") {
+      if (!validarPedidoArquivoPF(entrada)) return res.status(400).json({erro:"Pedido de arquivamento inválido."});
+      if (!arquivoClinicoRecentePF(usuario)) return res.status(403).json({erro:"Confirme novamente sua senha para esta operação."});
+      const eventoId = randomUUID();
+      const agora = new Date().toISOString();
+      const resultado = await db.runTransaction(async tx => {
+        const atual = await tx.get(pacienteRef);
+        const plano = planearArquivoPF(atual.exists ? atual.data() : null, entrada, usuario.uid, agora);
+        if (plano.status !== 200 || !plano.alterados) return plano;
+        tx.update(pacienteRef, plano.alteracoes);
+        tx.create(pacienteRef.collection("historicoArquivamento").doc(eventoId), {
+          alvo:entrada.alvo, operacao:entrada.operacao, ids:plano.ids || [], motivo:entrada.motivo.trim(),
+          autorUid:usuario.uid, alteradoEm:FieldValue.serverTimestamp(),
+        });
+        return plano;
+      });
+      return resultado.status === 200
+        ? res.status(200).json({alterados:resultado.alterados})
+        : res.status(resultado.status).json({erro:resultado.erro});
     }
 
     const colecao = pacienteRef.collection("exames");
