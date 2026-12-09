@@ -1,146 +1,158 @@
 # ProFlex — Physiotherapy Practice Management
 
-**ProFlex** is a web-based management system developed to support physiotherapists and clinics with their daily administrative and clinical work.
+**Management · Scheduling · Care**
 
-The application brings together appointment scheduling, patient records, clinical assessments and reporting in a single platform. Its aim is to make day-to-day practice management more straightforward, reduce repetitive administrative tasks and help professionals keep their records organised.
+![Status](https://img.shields.io/badge/status-active%20development-0F766E)
+![React](https://img.shields.io/badge/React-19-164D55)
+![Firebase](https://img.shields.io/badge/Firebase-Authentication%20%26%20Firestore-164D55)
+![Tests](https://img.shields.io/badge/automated%20tests-104%20passed-0F766E)
 
-ProFlex is being developed as part of a Software Development degree project, with practical requirements drawn from a working physiotherapy practice.
+ProFlex is a web-based practice management system designed to support physiotherapists and clinics in their daily administrative and clinical work. It brings appointment scheduling, patient registration, clinical assessments, consultation history and document management together in a single platform.
 
-**Live application:** https://proflex-gamma.vercel.app/
+The project aims to simplify everyday workflows, reduce repetitive administrative tasks and help professionals maintain organised clinical records. It is being developed within the supervised project component of a degree in Systems Analysis and Development, with requirements informed by a working physiotherapy practice.
+
+**Live application:** [proflex-gamma.vercel.app](https://proflex-gamma.vercel.app/)
+
+**Development status:** Active development — updated 10 December 2026.
+
+> ProFlex has not yet completed the security, privacy and operational validation required for unrestricted use with real patient information. This README describes the current repository; the deployed application and its service configuration may differ.
 
 ## Features
 
-### Appointment Scheduling
+### Appointment Scheduling and Reminders
 
-- Daily appointment calendar with date navigation
-- Appointment booking and management
-- Configurable consultation durations
-- Appointment status tracking
-- Scheduling for registered professionals
-- Checks for overlapping appointments
-- Personal commitments and reminders
+- Daily appointment calendar, date navigation and configurable consultation durations.
+- Appointment booking, rescheduling and status management.
+- Scheduling for registered professionals.
+- Server-side transactional appointment operations designed to prevent conflicting concurrent bookings within an account.
+- Personal commitments and configurable reminders.
 
-### Patient Management
+### Patient Management and Clinical Records
 
-- Patient registration and profile management
-- Contact details and relevant personal information
-- Medical history, diagnoses and medication records
-- Musculoskeletal and neurological condition tracking
-- Patient search and record retrieval
-- Clinical documentation linked to individual patient profiles
-
-### Clinical Assessments and Consultations
-
-- Structured initial assessment covering patient history, symptoms and clinical findings
-- Five-stage assessment process with a final review before saving
-- Initial assessments displayed as Consultation 01
-- Sequential numbering for subsequent consultations
-- Consultation records covering assessment, treatment, progress and clinical recommendations
-- Consultation history available from the patient's clinical record
-- Progress tracking across recorded appointments
+- Patient registration, profile management and search.
+- Personal and contact details, medical history, diagnoses, medication and clinical information.
+- Musculoskeletal and neurological condition tracking.
+- Structured five-stage initial assessment with a final review before saving.
+- Initial assessments presented as Consultation 01, followed by sequentially numbered consultations.
+- Consultation records covering assessment, treatment, progress and clinical recommendations.
+- Reversible archiving of patients and consultations, with authentication, a recorded reason and an audit history.
+- Examination files and clinical photographs linked to patient records.
 
 ### Clinical Documents and Reports
 
-- PDF generation using jsPDF
-- Individual consultation records
-- Patient record summaries
-- Clinical reports based on recorded information
-- Prescription and medical certificate draft interfaces
-- Document previews before printing
+- PDF document generation using jsPDF.
+- Clinical reports, attendance declarations, medical certificate drafts and prescription drafts.
+- Patient record summaries and individual consultation records.
+- Protected storage and authorised retrieval of new clinical documents and profile photographs.
+- Server-side structural PDF validation, including checks on file content and size.
+- Document cancellation that preserves the original record and cancellation reason.
 
-Some reporting functions are still being refined to ensure consistency between initial assessments and subsequent consultations.
+Document templates assist professional workflows. Their contents and suitability must be checked by the responsible healthcare professional.
 
 ### Dashboard and Productivity
 
-- Dashboard with practice activity information
-- Consultation and clinical progress counters
-- Birthday notifications
-- Task and appointment reminders
-- WhatsApp shortcuts
-- Clock, weather and location-related information
+- Daily agenda, upcoming consultations, birthday notifications and practice statistics.
+- Direct access to new appointments, patient registration, clinical records and personal commitments.
+- Assisted communication through WhatsApp and email, subject to recorded contact permissions.
+- Responsive navigation and a consistent ProFlex visual identity.
+- Light and dark themes.
 
-### Interface and Navigation
+### Authentication and Administration
 
-- Responsive layouts for desktop and mobile devices
-- Light and dark themes
-- Consistent navigation across the application
-- Patient search within the clinical record interface
-- Registration and login pages
-- Protected routes for authenticated users
-- Dedicated pages for account and subscription information
+- Firebase Authentication, email verification and protected application routes.
+- Account-specific patient and appointment records.
+- Session persistence preferences and pause/resume functionality with re-authentication and recorded pause intervals.
+- Separate account administration and platform-owner administration.
+- Administrative directories for team members and units; individual staff access and clinical permissions remain under development.
 
 ## Technology Stack
 
-| Technology | Role |
+| Technology | Purpose |
 |---|---|
-| React | User interface development |
-| JavaScript (JSX) | Application logic and components |
-| Vite | Development environment and production builds |
-| React Router | Navigation and route management |
-| Firebase Authentication | User authentication |
-| Cloud Firestore | Storage and retrieval of application records |
-| Firebase Storage | File and image storage |
+| React 19 and JavaScript (JSX) | User interface and application logic |
+| Vite 6 | Development tooling and production builds |
+| React Router | Navigation and protected routes |
 | React Context API | Shared application state |
-| Bootstrap | Responsive layout and interface components |
-| CSS | Custom styling, themes and layouts |
+| Firebase Authentication | Account authentication |
+| Cloud Firestore | Patient, appointment and application records |
+| Firebase Admin SDK | Privileged, authenticated server-side operations |
+| Cloudinary | Protected clinical file and photograph storage |
+| Vercel | Hosting and serverless API functions |
+| Bootstrap and CSS | Responsive layouts and custom themes |
 | Lucide React | Interface icons |
-| Recharts | Charts and data visualisation |
-| jsPDF | PDF document generation |
-| Vitest | Automated testing |
-| React Testing Library | Component testing |
+| Recharts | Statistics and data visualisation |
+| jsPDF | PDF generation |
+| Vite PWA | Progressive web application support |
+| Vitest and React Testing Library | Automated regression and component testing |
 
-Browser local storage is also used for selected interface preferences and session-related information.
+## Architecture
 
-## Project Structure
+```text
+React application
+    |
+    +-- Firebase Authentication
+    |
+    +-- Cloud Firestore (account-scoped records)
+    |
+    +-- Authenticated Vercel API
+            |
+            +-- Firebase Admin SDK
+            +-- Cloudinary (protected attachments)
+```
+
+Clinical records and appointments are organised under account-specific Firestore paths. Server-side operations verify authentication and account ownership. New protected attachments are accessed through authorised, time-limited URLs.
+
+Selected interface preferences and session-related settings are retained in browser storage. Account-scoped browser storage is not a substitute for server-side access control or encryption.
+
+### Repository Structure
 
 ```text
 proflex/
+├── api/                      # Server-side endpoints
+│   ├── admin/
+│   ├── agenda/
+│   └── exames/
 ├── src/
 │   ├── authentication/
 │   ├── components/
 │   ├── context/
 │   ├── pages/
 │   ├── services/
+│   ├── test/
+│   ├── __tests__/
 │   ├── App.jsx
-│   ├── main.jsx
-│   └── index.css
+│   └── main.jsx
 ├── docs/
+├── scripts/backup/
 ├── firestore.rules
+├── firebase.json
+├── vercel.json
 ├── package.json
 └── README.md
 ```
 
-The codebase is organised around reusable React components, application pages, shared state and Firebase services.
-
-The authentication directory contains route protection logic, whilst the context layer manages patient records, appointments and consultation-related operations.
-
 ## Getting Started
 
-### Requirements
+### Prerequisites
 
-- Node.js and npm
-- A Firebase project configured for the application's required services
+- A compatible Node.js and npm installation.
+- A development Firebase project with Authentication and Firestore configured.
+- A Cloudinary development account configured for protected file storage.
+- Vercel CLI for local development involving serverless endpoints.
 
 ### Installation
-
-Clone the repository:
 
 ```bash
 git clone https://github.com/FernandoFogaca/proflex.git
 cd proflex
+npm ci
 ```
 
-Install the dependencies:
+### Environment Configuration
 
-```bash
-npm install
-```
+Create a local `.env.local` file with the Firebase web application configuration:
 
-### Firebase Configuration
-
-Create a `.env.local` file in the project root and configure the Firebase environment variables:
-
-```env
+```dotenv
 VITE_FIREBASE_API_KEY=
 VITE_FIREBASE_AUTH_DOMAIN=
 VITE_FIREBASE_PROJECT_ID=
@@ -149,101 +161,99 @@ VITE_FIREBASE_MESSAGING_SENDER_ID=
 VITE_FIREBASE_APP_ID=
 ```
 
-Use the configuration values from your own Firebase project.
+Configure the server-side environment separately:
 
-Do not commit local environment files or private credentials to the repository. Firebase access must be controlled through appropriate authentication and security rules.
+```dotenv
+FIREBASE_SERVICE_ACCOUNT_JSON=
+CLOUDINARY_CLOUD_NAME=
+CLOUDINARY_API_KEY=
+CLOUDINARY_API_SECRET=
+```
 
-### Development
+Use your own development service configuration. Never expose server credentials in client-side environment variables, source files, screenshots or commits. Keep development services separate from production and use synthetic patient records for testing.
 
-Start the local development server:
+### Development Commands
 
 ```bash
+# Front-end development only
 npm run dev
-```
 
-Create a production build:
+# Full-stack local development (with Vercel CLI configured)
+vercel dev --listen 3002
 
-```bash
-npm run build
-```
-
-Preview the production build locally:
-
-```bash
-npm run preview
-```
-
-Run the automated tests:
-
-```bash
+# Automated tests
 npm run test:run
-```
 
-Check the code with ESLint:
+# Production build
+npm run build
 
-```bash
+# Local preview of the built front end
+npm run preview
+
+# Static analysis
 npm run lint
 ```
 
-## Authentication and Data Management
+The Vite-only development server and static preview do not run the Vercel serverless API. Full clinical file and server-side appointment workflows require a configured API environment.
 
-ProFlex uses Firebase Authentication and Cloud Firestore for user authentication and application data management.
+## Testing and Quality Assurance
 
-Patient records and appointments are stored under user-specific Firestore paths. The project also includes Firestore security rules intended to restrict access according to authenticated user identities.
+Latest locally recorded test result: **10 December 2026, 00:11:21 CET**, for the implementation integrated into `main` at commit [`c527e7d`](https://github.com/FernandoFogaca/proflex/commit/c527e7d7d04c7543819d23fc6233aff38d777810).
 
-Additional work is under way to review access permissions, session management and the separation between ordinary user accounts and platform administration.
+| Verification | Result |
+|---|---:|
+| Automated tests | 104 passed / 104 |
+| Test files | 10 passed / 10 |
+| Test execution | 1.66 seconds |
+| Production build | Successful (4.71 seconds) |
 
-Administrative interfaces are present in the codebase, although parts of their functionality still require integration and validation.
+The automated suite covers clinical documents, profile photographs, clinical archiving, appointment conflict handling, account isolation, administrative authorisation, session pause, session preferences, protected routes and navigation.
 
-## Development Status
+These results include unit tests, component tests and simulated integrations. They do not establish that the deployed application is fully secure, that live concurrent Firestore transactions have been validated, or that all real-world clinical workflows are ready for production.
 
-**ProFlex is under active development.**
+## Security and Data Protection
 
-The main scheduling, patient management and clinical record interfaces have been implemented and are undergoing further testing.
+Recent development has focused on isolating account data, protecting new photographs and attachments, preserving clinical history, checking PDF contents and preventing scheduling conflicts.
 
-Recent development has focused on improving the initial assessment workflow, preventing unintended form submissions, maintaining consultation numbering and bringing clinical reports and dashboard statistics into line with the recorded information.
+Further validation is required before wider clinical use:
 
-The current priorities include:
+- Validate Firestore rules in an isolated emulator and coordinate their deployment with the new API.
+- Verify account isolation, protected file downloads and concurrent booking behaviour against real development services.
+- Review legacy public photographs and upload presets, and plan a safe migration without losing clinical records.
+- Complete server-side file security and retention checks. Structural PDF validation is not malware scanning.
+- Review clinical record integrity, credential management, privacy obligations and backup restoration.
 
-- Completing PDF reporting and date formatting
-- Verifying consultation history and record consistency
-- Reviewing authentication and Firestore access permissions
-- Establishing a dedicated platform owner account
-- Connecting administrative views to registered user information
-- Completing functional and security testing
+No claim of regulatory compliance or completed production security certification is made.
 
-The application has not yet completed the validation required for unrestricted production use involving sensitive clinical information.
+## Development Roadmap
 
-## Planned Improvements
+The next stages will focus on refining existing functionality rather than expanding the project unnecessarily:
 
-Future development will focus on the requirements identified during testing and feedback from professional users.
+- Simplify and refine the clinical record interface.
+- Improve the relationship between team members, professionals and units.
+- Streamline account and platform administration.
+- Remove redundant code and improve application loading performance.
+- Improve accessibility, mobile usability and consistency across the interface.
+- Complete practical integration testing and user acceptance testing.
+- Complete the user guide, technical documentation and supervised project report.
 
-Areas being considered include:
-
-- Platform administration and account management
-- Subscription plans and billing integration
-- Improved staff permissions and account access
-- Data backup and recovery procedures
-- More comprehensive reporting
-- Additional workflow automation
-- Further security, accessibility and performance improvements
-
-Features will be introduced progressively, with priority given to reliability, data protection and practical usability.
+Subscription billing and additional automation remain possible future developments rather than completed features.
 
 ## Project Background
 
-ProFlex began as an independent software development project and was subsequently developed further within the supervised project component of a degree in Systems Analysis and Development.
+ProFlex began as an independent software development project and has been developed further within a supervised academic project. Its design is informed by the everyday requirements of physiotherapy professionals, with an emphasis on practical usability, maintainability and responsible handling of clinical information.
 
-The system is being designed around the needs of physiotherapy professionals, with an emphasis on practical workflows and maintainable software.
+## Repository and Developer
 
-## Developer
+- [Main branch](https://github.com/FernandoFogaca/proflex/tree/main)
+- [Development branch](https://github.com/FernandoFogaca/proflex/tree/teste-exames)
+- [Commit history](https://github.com/FernandoFogaca/proflex/commits/main)
 
-Fernando Fogaça
+**Fernando P. Fogaça**  
+Systems Analysis and Development · Software Development
 
-Software Development | Systems Analysis and Development
+[GitHub profile](https://github.com/FernandoFogaca)
 
-Technologies used in ProFlex: React, JavaScript, Vite and Firebase.
-
-GitHub: https://github.com/FernandoFogaca
+---
 
 *ProFlex — Management · Scheduling · Care*
