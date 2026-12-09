@@ -4,9 +4,10 @@ import { LayoutDashboard, UsersRound, ChartNoAxesCombined, History, ShieldCheck,
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../services/firebase.js';
 import CarregamentoPF from '../components/CarregamentoPF.jsx';
+import HistoricoPausasPF from '../components/HistoricoPausasPF.jsx';
 import './AdminPremium.css';
 
-const menu=[['overview','Visão geral',LayoutDashboard],['team','Equipe',UsersRound],['performance','Indicadores',ChartNoAxesCombined],['history','Histórico da agenda',History],['access','Acessos e permissões',ShieldCheck],['units','Unidades',Building2],['settings','Configurações',Settings]];
+const menu=[['overview','Visão geral',LayoutDashboard],['team','Equipe',UsersRound],['performance','Indicadores',ChartNoAxesCombined],['history','Histórico da agenda',History],['pausas','Histórico de pausas',History],['access','Acessos e permissões',ShieldCheck],['units','Unidades',Building2],['settings','Configurações',Settings]];
 const perfilLabel={autonomo:'Autônomo',clinica:'Clínica',hibrido:'Híbrido'};
 async function consultar(user,body,controller){
   const token=await user.getIdToken();
@@ -63,6 +64,7 @@ function Painel({user}){
         {['overview','performance'].includes(tab)&&<><div className="admin-premium-grid">{[['Pacientes cadastrados',dados.indicadores.pacientes],['Registros na agenda',dados.indicadores.agenda],['Colaboradores cadastrados',`${dados.equipe.length}${dados.limiteEquipe?'+':''}`],['Unidades cadastradas',`${dados.unidades.length}${dados.limiteUnidades?'+':''}`]].map(([label,n])=><article key={label}><h3>{label}</h3><strong style={{fontSize:32,color:'#0f9688'}}>{n}</strong></article>)}</div><p className="mt-3">A agenda inclui compromissos e agendamentos, inclusive cancelados. Estes números não medem consultas realizadas nem produtividade individual.</p>{tab==='overview'&&<div className="admin-premium-grid mt-3">{menu.filter(i=>['team','history','access','units'].includes(i[0])).map(([id,label,Icon])=><article key={id}><Icon/><h3>{label}</h3><button onClick={()=>trocar(id)}>Consultar</button></article>)}</div>}</>}
         {tab==='team'&&diretorio('team')}{tab==='units'&&diretorio('units')}
         {tab==='history'&&<section className="admin-premium-panel"><h2>Registros da agenda</h2><p>Até 30 registros ordenados por data de agendamento, do mais recente ao mais antigo. Não é um registro de auditoria.</p>{!dados.agenda.length?<p>Nenhum registro encontrado.</p>:<div className="table-responsive"><table className="table"><thead><tr><th>Data</th><th>Hora</th><th>Tipo</th><th>Situação</th></tr></thead><tbody>{dados.agenda.map(a=><tr key={a.id}><td>{a.data.split('-').reverse().join('/')||'—'}</td><td>{a.hora||'—'}</td><td>{a.tipo}</td><td>{a.status}</td></tr>)}</tbody></table></div>}<button className="btn btn-outline-secondary" onClick={()=>navigate('/agenda')}>Abrir agenda</button></section>}
+        {tab==='pausas'&&<HistoricoPausasPF user={user}/>}
         {tab==='access'&&<section className="admin-premium-panel"><h2>Acesso à própria conta</h2><p>Titular: {dados.perfil.nome||'Não informado'}</p><p>Perfil: {perfilLabel[dados.perfil.tipo]}. E-mail verificado na sessão consultada.</p><p>A API utiliza exclusivamente a identidade autenticada. Os cadastros de equipe não concedem acesso ao sistema. PIN, contas de operadores e permissões delegadas ainda não estão habilitados.</p></section>}
         {tab==='settings'&&<section className="admin-premium-panel"><h2>Perfil cadastrado</h2><p>Nome: {dados.perfil.nome||'Não informado'}</p><p>Tipo: {perfilLabel[dados.perfil.tipo]}</p><p>Clínica: {dados.perfil.clinica||'Não informada'}</p><p>Cadastro: {dados.perfil.criadoEm?new Date(dados.perfil.criadoEm).toLocaleString('pt-BR'):'Não informado'}</p><p>Altere o tema no cabeçalho. Planos, cobrança e alterações de permissões não estão disponíveis neste painel.</p></section>}
       </>}

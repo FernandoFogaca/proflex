@@ -17,6 +17,7 @@ import Consulta from "./pages/Consulta";
 import AdminPremium from "./pages/AdminPremium.jsx";
 import ContaPremium from "./pages/ContaPremium.jsx";
 import { AppProvider } from "./context/AppContext.jsx";
+import PausaGate from "./authentication/PausaGate.jsx";
 import ProtectedRoute from "./authentication/ProtectedRoute";
 import ProximaConsultaAviso from "./components/ProximaConsultaAviso.jsx";
 function ProtectedPage({ children }) {
@@ -39,6 +40,7 @@ function ProtectedPage({ children }) {
 
 export default function App() {
   return (
+    <PausaGate>
     <AppProvider>
       <Header />
  <ProximaConsultaAviso />
@@ -47,6 +49,7 @@ export default function App() {
 
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />
+        <Route path="/pausa" element={<Navigate to="/login" replace />} />
         <Route path="/cadastro" element={<Cadastro />} />
         <Route path="/marketing" element={<Marketing />} />
         
@@ -139,6 +142,7 @@ export default function App() {
         />
       </Routes>
     </AppProvider>
+    </PausaGate>
   );
 }
 

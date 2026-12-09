@@ -10,13 +10,14 @@ import {
 } from "firebase/auth";
 import { auth } from "../services/firebase";
 import { login } from "../authentication/session.jsx";
+import { lerPreferenciaSessaoPF, guardarPreferenciaSessaoPF } from "../authentication/preferenciaSessao.js"; 
 
 export default function Login() {
   const navigate = useNavigate();
 
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
-  const [manterConectado, setManterConectado] = useState(false);
+  const [manterConectado, setManterConectado] = useState(lerPreferenciaSessaoPF);
   const [mensagem, setMensagem] = useState("");
   const [carregando, setCarregando] = useState(false);
 
@@ -73,6 +74,7 @@ export default function Login() {
         return;
       }
 
+      guardarPreferenciaSessaoPF(manterConectado);
      login({ role: "user" });
       navigate("/agenda");
     } catch (erro) {

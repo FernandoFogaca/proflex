@@ -10,6 +10,7 @@ import {
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { auth } from "../services/firebase";
 import { logged, logout } from "../authentication/session.jsx";
+import { usePausaPF } from "../authentication/PausaGate.jsx";
 
 const navigationLinks = [
   { label: "Dashboard", path: "/dashboard" },
@@ -21,6 +22,7 @@ const navigationLinks = [
 
 export default function Header() {
   const navigate = useNavigate();
+  const pausar = usePausaPF();
 
   const [tema, setTema] = useState(() => {
     return localStorage.getItem("proflex-tema") === "dark" ? "dark" : "light";
@@ -136,8 +138,9 @@ export default function Header() {
       <button
         type="button"
         className="btn btn-sm btn-warning"
-        disabled
-        title="Funcionalidade em desenvolvimento"
+        disabled={!currentUser?.emailVerified || !pausar}
+        onClick={pausar}
+        title="Bloquear esta sessao e registrar uma pausa"
       >
         Pausar
       </button>
