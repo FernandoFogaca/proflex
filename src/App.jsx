@@ -1,25 +1,31 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
+import CarregamentoPF from "./components/CarregamentoPF.jsx";
 import OwnerRoute from "./authentication/OwnerRoute";
 import Header from "./components/Header";
 import PageHeader from "./components/PageHeader";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
-import Cadastro from "./pages/Cadastro.jsx";
-import Agenda from "./pages/Agenda";
-import AgendamentoPage from "./pages/AgendamentoPage.jsx";
-import Clientes from "./pages/Clientes";
-import Marketing from "./components/Marketing";
 
-import Compromissos from "./pages/Compromissos";
-import Prontuario from "./pages/Prontuario";
-import Dashboard from "./pages/Dashboard";
-import Consulta from "./pages/Consulta";
-import AdminPremium from "./pages/AdminPremium.jsx";
-import ContaPremium from "./pages/ContaPremium.jsx";
+
+
+
+
 import { AppProvider } from "./context/AppContext.jsx";
 import PausaGate from "./authentication/PausaGate.jsx";
 import ProtectedRoute from "./authentication/ProtectedRoute";
 import ProximaConsultaAviso from "./components/ProximaConsultaAviso.jsx";
+const Cadastro = lazy(() => import("./pages/Cadastro.jsx"));
+const Agenda = lazy(() => import("./pages/Agenda"));
+const AgendamentoPage = lazy(() => import("./pages/AgendamentoPage.jsx"));
+const Clientes = lazy(() => import("./pages/Clientes"));
+const Compromissos = lazy(() => import("./pages/Compromissos"));
+const Prontuario = lazy(() => import("./pages/Prontuario"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Consulta = lazy(() => import("./pages/Consulta"));
+const AdminPremium = lazy(() => import("./pages/AdminPremium.jsx"));
+const ContaPremium = lazy(() => import("./pages/ContaPremium.jsx"));
+const Marketing = lazy(() => import("./components/Marketing"));
 function ProtectedPage({ children }) {
   return (
     <ProtectedRoute>
@@ -44,6 +50,7 @@ export default function App() {
     <AppProvider>
       <Header />
  <ProximaConsultaAviso />
+      <Suspense fallback={<div className="container py-4"><CarregamentoPF texto="Carregando página"/></div>}>
       <Routes>
         {/* PUBLIC PAGES */}
 
@@ -141,6 +148,7 @@ export default function App() {
           }
         />
       </Routes>
+      </Suspense>
     </AppProvider>
     </PausaGate>
   );

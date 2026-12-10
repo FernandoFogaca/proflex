@@ -284,3 +284,26 @@
 :root[data-proflex-theme="dark"] .admin-premium-content input::placeholder {
   color: #b3c6d4;
 }
+
+/* PF_ADMIN_FINAL_V1: same ProFlex palette, fewer sections and responsive cards. */
+.admin-premium .admin-premium-heading { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.admin-premium .admin-premium-heading h1 { font-weight: 750; letter-spacing: -.5px; margin: 4px 0; }
+.admin-premium .admin-premium-heading p { margin: 0 0 6px; }
+.admin-premium .admin-premium-panel + .admin-premium-panel { margin-top: 16px; }
+.admin-premium .admin-premium-panel h2 { font-size: 20px; font-weight: 700; margin-bottom: 12px; }
+.admin-premium .admin-premium-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,210px),1fr)); gap: 14px; }
+.admin-premium .admin-premium-grid article { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 20px; min-width: 0; }
+.admin-premium .admin-premium-grid article h3 { font-size: 15px; line-height: 1.4; margin: 0; }
+.admin-premium .admin-premium-grid article button { margin-top: auto; }
+.admin-premium .admin-premium-nav:focus-visible, .admin-premium .admin-premium-back:focus-visible { outline: 2px solid #5eead4; outline-offset: -2px; }
+.admin-premium .admin-premium-nav[aria-current="page"] { box-shadow: inset 3px 0 0 #5eead4; }
+.admin-premium .admin-premium-nav:disabled { opacity: .55; cursor: not-allowed; }
+.admin-premium .admin-premium-panel .table { margin-bottom: 8px; }
+.admin-premium .admin-premium-panel td { overflow-wrap: anywhere; }
+@media (max-width: 800px) {
+  .admin-premium .admin-premium-sidebar nav { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); overflow: visible; }
+  .admin-premium .admin-premium-nav { white-space: normal; width: 100%; padding: 11px 9px; gap: 7px; }
+  .admin-premium .admin-premium-nav svg { flex-shrink: 0; }
+  .admin-premium .admin-premium-content { padding: 16px; }
+  .admin-premium .admin-premium-panel { padding: 16px; }
+}
