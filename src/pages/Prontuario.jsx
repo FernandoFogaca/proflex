@@ -130,6 +130,12 @@ const MENU = [
 ];
 
 
+const gruposClinicosPF = [
+  { titulo: "Visão geral", chaves: ["resumo", "clinico"] },
+  { titulo: "Atendimentos", chaves: ["consultas", "evolucao"] },
+  { titulo: "Arquivos clínicos", chaves: ["exames", "fotos", "documentos"] },
+];
+
 const premiumCSS = `
 .pfp {
   --pf-bg:#f7f8f7;
@@ -1517,6 +1523,52 @@ export default function Prontuario() {
       className={`pf-page pf-record-page pfp ${tema === "dark" ? "dark" : ""}`}
     >
       <style>{premiumCSS}</style>
+      <style>{`
+        /* PF_PRONTUARIO_REFINADO_V1: existing theme variables only */
+        .pfp .pfp-searchbox {padding:14px 18px;margin-bottom:16px;}
+        .pfp .pfp-patient {padding:20px;margin-bottom:18px;flex-wrap:wrap;}
+        .pfp .pfp-profile {flex:1 1 270px;}
+        .pfp .pfp-profile > div:last-child {min-width:0;overflow-wrap:anywhere;}
+        .pfp .pfp-actions {gap:8px;align-items:center;}
+        .pfp .pfp-actions button:disabled,.pfp .pfp-document button:disabled {opacity:.5;cursor:not-allowed;transform:none;}
+        .pfp .pfp-layout {grid-template-columns:220px minmax(0,1fr);gap:18px;}
+        .pfp .pfp-sidebar {padding:12px;}
+        .pfp .pfp-sidebar-group + .pfp-sidebar-group {border-top:1px solid rgba(255,255,255,.12);padding-top:8px;margin-top:8px;}
+        .pfp .pfp-sidebar-group .pfp-sidebar-label {display:block;padding:9px 10px 6px;letter-spacing:1px;}
+        .pfp .pfp-menu-button {padding:12px 10px;margin-bottom:3px;}
+        .pfp .pfp-menu-button svg {flex-shrink:0;}
+        .pfp .pfp-panel {padding:22px;}
+        .pfp .pfp-section-title {font-size:clamp(18px,2.2vw,22px);}
+        .pfp .pfp-summary-title {font-size:15px;font-weight:700;margin:0 0 12px;color:var(--pf-text);}
+        .pfp .pfp-summary-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+        .pfp .pfp-summary-metric {text-align:left;display:flex;flex-direction:column;justify-content:space-between;gap:8px;width:100%;cursor:pointer;color:var(--pf-text);background:var(--pf-card);}
+        .pfp .pfp-summary-metric:hover,.pfp .pfp-record-button:hover {border-color:var(--pf-turquoise);box-shadow:var(--pf-shadow);}
+        .pfp .pfp-summary-metric .pfp-stat-label {margin-bottom:0;}
+        .pfp .pfp-summary-metric .pfp-count {font-size:26px;line-height:1.2;color:var(--pf-text);}
+        .pfp .pfp-summary-metric .pfp-metric-link {font-size:12px;color:var(--pf-muted);display:flex;align-items:center;gap:6px;}
+        .pfp .pfp-summary-metric:focus-visible,.pfp .pfp-menu-button:focus-visible,.pfp .pfp-record-button:focus-visible {outline:3px solid var(--pf-turquoise);outline-offset:2px;}
+        .pfp .pfp-record {overflow-wrap:anywhere;}
+        .pfp .pfp-document {background:var(--pf-card);box-shadow:var(--pf-shadow);}
+        .pfp .pfp-document > svg {color:var(--pf-accent);}
+        .pfp .pfp-document button {min-height:42px;width:100%;}
+        @media(max-width:950px){.pfp .pfp-layout{grid-template-columns:180px minmax(0,1fr);gap:14px;}.pfp .pfp-panel{padding:18px;}}
+        @media(max-width:720px){
+          .pfp .pfp-layout{grid-template-columns:minmax(0,1fr);}
+          .pfp .pfp-sidebar{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;overflow:visible;}
+          .pfp .pfp-sidebar-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;}
+          .pfp .pfp-sidebar-group .pfp-sidebar-label{grid-column:1/-1;}
+          .pfp .pfp-menu-button{flex-direction:row;gap:7px;min-height:44px;font-size:12px;margin:0;white-space:normal;}
+          .pfp .pfp-menu-button.active{box-shadow:inset 3px 0 0 var(--pf-turquoise);}
+          .pfp .pfp-actions{justify-content:flex-start;width:100%;}
+          .pfp .pfp-patient{padding:14px;gap:14px;}
+          .pfp .pfp-profile{flex:auto;}
+          .pfp .pfp-photo{width:64px;height:64px;}
+          .pfp .pfp-panel{padding:15px;}
+          .pfp .pfp-summary-grid{gap:8px;}
+          .pfp .pfp-summary-grid .pfp-stat{padding:12px;}
+        }
+        @media(max-width:360px){.pfp .pfp-summary-grid{grid-template-columns:1fr;}}
+      `}</style>
 
       {/* BUSCA PERMANENTE DE PACIENTES */}
       {buscarPaciente}
@@ -1612,9 +1664,10 @@ export default function Prontuario() {
           {/* MENU LATERAL E CONTEÚDO */}
           <div className="pfp-layout">
             <nav className="pfp-sidebar" aria-label="Seções do prontuário">
-              <div className="pfp-sidebar-label">Menu clínico</div>
-
-              {MENU.map((item) => (
+              {gruposClinicosPF.map(grupo => (
+                <div className="pfp-sidebar-group" key={grupo.titulo}>
+                  <div className="pfp-sidebar-label">{grupo.titulo}</div>
+                  {grupo.chaves.map(chave => MENU.find(item => item.key === chave)).map((item) => (
                 <button
                   key={item.key}
                   type="button"
@@ -1628,6 +1681,8 @@ export default function Prontuario() {
                   <span>{item.label}</span>
                 </button>
               ))}
+                </div>
+              ))}
             </nav>
 
             <main className="pfp-main">
@@ -1640,90 +1695,36 @@ export default function Prontuario() {
                     Informações gerais e histórico do paciente.
                   </p>
 
-                  <div className="pfp-grid">
-                    <div className="pfp-stat">
-                      <div className="pfp-stat-label">
-                        <Icon name="phone" size={17} />
-                        Telefone
-                      </div>
-
-                      <div className="pfp-stat-value">
-                        {paciente.telefone || "Não informado"}
-                      </div>
-                    </div>
-
-                    <div className="pfp-stat">
-                      <div className="pfp-stat-label">
-                        <Icon name="mail" size={17} />
-                        E-mail
-                      </div>
-
-                      <div className="pfp-stat-value">
-                        {paciente.email || "Não informado"}
-                      </div>
-                    </div>
-
-                    <div className="pfp-stat">
-                      <div className="pfp-stat-label">
-                        <Icon name="calendar" size={17} />
-                        Consultas registradas
-                      </div>
-
-                      <div className="pfp-count">{totalConsultas}</div>
-                    </div>
-
-                    </div>
-                  <div className="pfp-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", marginTop: 12 }}>
-                    <div className="pfp-stat" style={{ minWidth: 0 }}>
-                      <div className="pfp-stat-label">
-                        <Icon name="pin" size={17} />
-                        Endereço
-                      </div>
-                      <div className="pfp-stat-value" style={{ overflowWrap: "anywhere" }}>
-                        {paciente.endereco || "Não informado"}
-                      </div>
-                    </div>
-                    <div className="pfp-stat">
-                      <div className="pfp-stat-label">
-                        <Icon name="file" size={17} />
-                        Exames registrados
-                      </div>
-                      <div className="pfp-count">{contagemResumoPF("exames")}</div>
-                    </div>
+                  <h3 className="pfp-summary-title">Histórico e arquivos</h3>
+                  <div className="pfp-summary-grid">
+                    {[
+                      { chave: "consultas", icone: "calendar", rotulo: "Consultas registradas", valor: totalConsultas },
+                      { chave: "evolucao", icone: "chart", rotulo: "Evoluções registradas", valor: evolucoesPF.filter(consulta => consulta.evolucao?.trim()).length },
+                      { chave: "exames", icone: "file", rotulo: "Exames registrados", valor: contagemResumoPF("exames") },
+                      { chave: "fotos", icone: "images", rotulo: "Fotos clínicas", valor: contagemResumoPF("fotos") },
+                    ].map(item => (
+                      <button key={item.chave} type="button" className="pfp-stat pfp-summary-metric" onClick={() => selecionarAba(item.chave)}>
+                        <span className="pfp-stat-label"><Icon name={item.icone} size={17}/>{item.rotulo}</span>
+                        <span className="pfp-count">{item.valor}</span>
+                        <span className="pfp-metric-link">Visualizar <Icon name="chevron" size={14}/></span>
+                      </button>
+                    ))}
                   </div>
-
                   {(resumoAnexosPF?.id !== resumoPacienteIdPF || resumoAnexosPF?.estado === "carregando") && <CarregamentoPF compacto texto="Atualizando contagem de fotos e exames"/>}
                   {resumoAnexosPF?.id === resumoPacienteIdPF && resumoAnexosPF?.estado === "erro" && (
                     <p className="pfp-muted" role="status">Não foi possível consultar a quantidade de anexos. Atualize a página para tentar novamente.</p>
                   )}
                   <div className="pfp-divider" />
-
+                  <h3 className="pfp-summary-title">Dados de contato</h3>
                   <div className="pfp-grid">
-                    <div className="pfp-stat">
-                      <div className="pfp-stat-label">
-                        Avaliações e atendimentos
-                      </div>
-
-                      <div className="pfp-count">{totalConsultas}</div>
-                    </div>
-
-                    <div className="pfp-stat">
-                      <div className="pfp-stat-label">Fotos clínicas</div>
-
-                      <div className="pfp-count">{contagemResumoPF("fotos")}</div>
-                    </div>
-
-                    <div className="pfp-stat">
-                      <div className="pfp-stat-label">
-                        Evoluções registradas
-                      </div>
-
-                      <div className="pfp-count">
-                        {evolucoesPF.filter((consulta) =>
-                          consulta.evolucao?.trim(),
-                        ).length}
-                      </div>
-                    </div>
+                    {[
+                      { icone: "phone", rotulo: "Telefone", valor: paciente.telefone },
+                      { icone: "mail", rotulo: "E-mail", valor: paciente.email },
+                      { icone: "pin", rotulo: "Endereço", valor: paciente.endereco },
+                    ].map(item => <div key={item.icone} className="pfp-stat">
+                      <div className="pfp-stat-label"><Icon name={item.icone} size={17}/>{item.rotulo}</div>
+                      <div className="pfp-stat-value">{item.valor || "Não informado"}</div>
+                    </div>)}
                   </div>
 
                   <div style={{ marginTop: 20 }}>
