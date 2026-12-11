@@ -10,7 +10,6 @@ import { jsPDF } from "jspdf";
 import { useApp } from "../context/AppContext.jsx";
 import { salvarExame } from "../services/exames.js";
 import AnexosAtendimento from "./AnexosAtendimento.jsx";
-import FotoPerfilProtegida from "./FotoPerfilProtegida.jsx";
 
 
 
@@ -279,18 +278,6 @@ const premiumStyles = `
   font-size: 25px;
   font-weight: 800;
   flex: none;
-}
-
-.pf-premium .pf-patient-avatar {
-  overflow: hidden;
-}
-
-.pf-premium .pf-patient-avatar img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 50%;
 }
 
 .pf-premium .pf-patient-identity {
@@ -2070,11 +2057,7 @@ if (tipo === "completo" && nascimentoISO === null) {
 
         <div className="pf-patientbar">
           <div className="pf-patient-avatar">
-            <FotoPerfilProtegida
-              paciente={clienteExistente}
-              fallback={nome.trim() ? nome.trim().charAt(0).toUpperCase() : "P"}
-              alt="Foto de perfil do paciente"
-            />
+            {nome.trim() ? nome.trim().charAt(0).toUpperCase() : "P"}
           </div>
 
           <div className="pf-patient-identity">
