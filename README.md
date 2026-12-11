@@ -2,20 +2,24 @@
 
 **Management · Scheduling · Care**
 
-![Status](https://img.shields.io/badge/status-active%20development-0F766E)
+![Status](https://img.shields.io/badge/status-academic%20project%20completed-0F766E)
 ![React](https://img.shields.io/badge/React-19-164D55)
 ![Firebase](https://img.shields.io/badge/Firebase-Authentication%20%26%20Firestore-164D55)
 ![Tests](https://img.shields.io/badge/automated%20tests-104%20passed-0F766E)
 
 ProFlex is a web-based practice management system designed to support physiotherapists and clinics in their daily administrative and clinical work. It brings appointment scheduling, patient registration, clinical assessments, consultation history and document management together in a single platform.
 
-The project aims to simplify everyday workflows, reduce repetitive administrative tasks and help professionals maintain organised clinical records. It is being developed within the supervised project component of a degree in Systems Analysis and Development, with requirements informed by a working physiotherapy practice.
+The project aims to simplify everyday workflows, reduce repetitive administrative tasks and help professionals maintain organised clinical records. Its academic development was completed within the supervised project component of a degree in Systems Analysis and Development, with requirements informed by a working physiotherapy practice.
 
 **Live application:** [proflex-gamma.vercel.app](https://proflex-gamma.vercel.app/)
 
-**Development status:** Active development — updated 10 December 2026.
+**Project status:** Completed — academic development concluded on 10 December 2026.
 
-> ProFlex has not yet completed the security, privacy and operational validation required for unrestricted use with real patient information. This README describes the current repository; the deployed application and its service configuration may differ.
+**Academic release:** [v1.0.0-academico](https://github.com/FernandoFogaca/proflex/tree/v1.0.0-academico).
+
+The academic implementation is complete. The application has been deployed to production, and its core workflows have been tested. The development scope is closed for the academic submission; subscription billing and other extensions are not part of this release.
+
+> Academic completion does not constitute clinical production certification. ProFlex has not completed all security, privacy and operational validation required for unrestricted use with real patient information. The system was developed with a physiotherapy practice as a pilot stakeholder. The deployed application and its service configuration may differ from the tagged repository snapshot.
 
 ## Features
 
@@ -63,7 +67,7 @@ Document templates assist professional workflows. Their contents and suitability
 - Account-specific patient and appointment records.
 - Session persistence preferences and pause/resume functionality with re-authentication and recorded pause intervals.
 - Separate account administration and platform-owner administration.
-- Administrative directories for team members and units; individual staff access and clinical permissions remain under development.
+- Administrative directories for team members and units; individual staff access and granular clinical permissions are outside the completed academic scope.
 
 ## Technology Stack
 
@@ -198,7 +202,7 @@ The Vite-only development server and static preview do not run the Vercel server
 
 ## Testing and Quality Assurance
 
-Latest locally recorded test result: **10 December 2026, 00:11:21 CET**, for the implementation integrated into `main` at commit [`c527e7d`](https://github.com/FernandoFogaca/proflex/commit/c527e7d7d04c7543819d23fc6233aff38d777810).
+Recorded automated regression test baseline: **10 December 2026, 00:11:21 CET**, for the implementation integrated into `main` at commit [`c527e7d`](https://github.com/FernandoFogaca/proflex/commit/c527e7d7d04c7543819d23fc6233aff38d777810).
 
 | Verification | Result |
 |---|---:|
@@ -209,35 +213,68 @@ Latest locally recorded test result: **10 December 2026, 00:11:21 CET**, for the
 
 The automated suite covers clinical documents, profile photographs, clinical archiving, appointment conflict handling, account isolation, administrative authorisation, session pause, session preferences, protected routes and navigation.
 
-These results include unit tests, component tests and simulated integrations. They do not establish that the deployed application is fully secure, that live concurrent Firestore transactions have been validated, or that all real-world clinical workflows are ready for production.
+These results include unit tests, component tests and simulated integrations. The following additional checks were recorded during the closing session on 10 December 2026:
+
+| Verification | Recorded result |
+|---|---|
+| Automated regression suite | 104/104 passed |
+| API HTTP method and unauthenticated access checks | 21 checks passed (14 local and 7 online) |
+| Firestore security rules in an isolated emulator | 21/21 passed |
+| Synthetic Firestore restoration | 6/6 documents restored; repeat overwrite blocked |
+| Authenticated access checks in the emulator | 8/8 passed |
+| Firestore backup and integrity verification | 68/68 documents |
+| Referenced Cloudinary attachment backup | 18/18 files verified |
+| Production deployment | Promoted successfully; Ready |
+| Functional checks following deployment and rules publication | Core workflows reported working by the developer |
+
+The counts represent different kinds of checks and are not a single automated test suite. Repeated emulator runs are not counted as additional distinct tests. These results do not establish that the deployed application is fully secure, that live concurrent Firestore transactions have been validated, or that all real-world clinical workflows are ready for unrestricted production use.
 
 ## Security and Data Protection
 
-Recent development has focused on isolating account data, protecting new photographs and attachments, preserving clinical history, checking PDF contents and preventing scheduling conflicts.
+The completed academic implementation includes account-scoped Firestore paths, verified-email access to clinical records, server-side appointment mutations, authenticated access to protected attachments, restrictions on direct clinical record deletion and controls on administrative privileges.
 
-Further validation is required before wider clinical use:
+The revised Firestore rules were tested in an isolated emulator and, according to the final deployment record and developer confirmation, published on 10 December 2026 after the updated application was deployed. Functional checks were subsequently reported as successful.
 
-- Validate Firestore rules in an isolated emulator and coordinate their deployment with the new API.
-- Verify account isolation, protected file downloads and concurrent booking behaviour against real development services.
-- Review legacy public photographs and upload presets, and plan a safe migration without losing clinical records.
-- Complete server-side file security and retention checks. Structural PDF validation is not malware scanning.
-- Review clinical record integrity, credential management, privacy obligations and backup restoration.
+### Backup and Recovery
+
+An encrypted backup routine was configured on the developer's Mac for 20:30 each day. A triggered execution of the scheduled routine successfully backed up the Firestore documents and referenced Cloudinary attachments, and verified the recovered copies.
+
+- Firestore: 68 documents in the verified snapshot.
+- Cloudinary: 18 referenced attachments in the verified snapshot.
+- Integrity: SHA-256 verification of recovered copies.
+- Restoration: tested with six synthetic documents in an isolated Firestore emulator; no production records were overwritten.
+
+The routine depends on the availability of the Mac, its credentials and the encrypted remote storage. The recorded counts reflect a snapshot taken during testing, not the current number of records. Firebase Authentication, rules and indexes are not included in the Firestore data backup; unreferenced Cloudinary assets are not covered. A full restoration of the real database and its attachments has not been tested.
+
+### Remaining Validation Requirements
+
+Academic completion does not remove the need for further safeguards before unrestricted clinical use:
+
+- Broader authenticated integration testing, live concurrent booking tests and independent verification of account isolation.
+- Review of legacy public photographs and upload presets, with a safe migration plan where necessary.
+- Additional file security, malware scanning and retention checks. Structural PDF validation is not malware scanning.
+- Further clinical history integrity controls: the current rule prevents simple consultation-history truncation but does not prevent arbitrary substitution of entries.
+- Review of privacy obligations, credential management, full recovery procedures and operational safeguards.
 
 No claim of regulatory compliance or completed production security certification is made.
 
-## Development Roadmap
+## Academic Completion and Scope
 
-The next stages will focus on refining existing functionality rather than expanding the project unnecessarily:
+The academic software development phase was closed on **10 December 2026**. The delivered scope includes scheduling, patient management, initial assessments, consultations, clinical records, attachments, reports, authentication, separate administration interfaces and the public presentation page.
 
-- Simplify and refine the clinical record interface.
-- Improve the relationship between team members, professionals and units.
-- Streamline account and platform administration.
-- Remove redundant code and improve application loading performance.
-- Improve accessibility, mobile usability and consistency across the interface.
-- Complete practical integration testing and user acceptance testing.
-- Complete the user guide, technical documentation and supervised project report.
+The application is available online, and the academic repository snapshot is preserved under the release tag `v1.0.0-academico`. No further application changes are planned for this academic submission. The final supervised project report, technical documentation and user guide are separate documentation deliverables.
 
-Subscription billing and additional automation remain possible future developments rather than completed features.
+### Outside the Academic Scope
+
+The following items are recorded as limitations or possible future extensions, rather than unfinished requirements for the academic software delivery:
+
+- Subscription billing, recurring payments and payment gateway integration. The public subscription button is not an implemented billing service; no payment is processed through ProFlex as part of this release.
+- Display of the patient's profile photograph in the initial assessment and consultation headers. Profile photographs are already supported in the patient list and clinical record; the remaining issue is visual.
+- Individual staff accounts, granular staff permissions and extended team and unit management.
+- Further accessibility, performance and mobile usability refinements, additional automation and broader testing.
+- Full backup restoration and the additional security and privacy validation described above.
+
+These items do not change the completed status of the defined academic development scope. They must not be interpreted as features already delivered or as a guarantee of readiness for unrestricted clinical use.
 
 ## Project Background
 
@@ -246,7 +283,8 @@ ProFlex began as an independent software development project and has been develo
 ## Repository and Developer
 
 - [Main branch](https://github.com/FernandoFogaca/proflex/tree/main)
-- [Development branch](https://github.com/FernandoFogaca/proflex/tree/teste-exames)
+- [Academic release](https://github.com/FernandoFogaca/proflex/tree/v1.0.0-academico)
+- [Development branch (historical)](https://github.com/FernandoFogaca/proflex/tree/teste-exames)
 - [Commit history](https://github.com/FernandoFogaca/proflex/commits/main)
 
 **Fernando P. Fogaça**  
